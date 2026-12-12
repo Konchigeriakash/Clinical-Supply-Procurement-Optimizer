@@ -1,0 +1,5 @@
+"SIMULATED, NOT SENT",PLAN-ffe1cdf4,PO_COUNT=2
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,cost_inr,arrival_date
+PO-ffe1cdf4-MediSource,"SIMULATED, NOT SENT",ffe1cdf4-43af-4f94-b500-07dd365c4dab,MediSource,P13,Disposable Syringe 5ml,1500,6.20,9300.00,2026-12-04
+PO-ffe1cdf4-MediSource,"SIMULATED, NOT SENT",ffe1cdf4-43af-4f94-b500-07dd365c4dab,MediSource,P17,Adrenaline 1ml Ampoule,160,52.00,8320.00,2026-12-03
+PO-ffe1cdf4-QuickPharma,"SIMULATED, NOT SENT",ffe1cdf4-43af-4f94-b500-07dd365c4dab,QuickPharma,P09,Azithromycin 500 (strip),49,46.00,2354.00,2026-12-03

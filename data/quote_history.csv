@@ -1,0 +1,8 @@
+product_id,supplier_id,previous_unit_price_inr,previous_date
+P01,MediSource,19.50,2026-11-01
+P02,HealthLine,28.00,2026-11-01
+P04,HealthLine,325.00,2026-11-01
+P13,MediSource,5.80,2026-11-01
+P14,ApexMed,11.50,2026-11-01
+P16,CarePlus,22.00,2026-11-01
+P18,HealthLine,430.00,2026-11-01

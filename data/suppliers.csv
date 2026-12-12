@@ -1,0 +1,9 @@
+supplier_id,name,eligible,reliability_pct,default_lead_days,location
+MediSource,MediSource Pharma Ltd,TRUE,94.0,4,Mumbai
+HealthLine,HealthLine Distributors,TRUE,96.0,3,Pune
+QuickPharma,QuickPharma Express,TRUE,97.0,2,Bengaluru
+BulkDrugs,BulkDrugs Wholesale,TRUE,83.0,5,Hyderabad
+CarePlus,CarePlus Medical Supply,TRUE,92.0,3,Chennai
+ApexMed,ApexMed Logistics,TRUE,95.0,3,Delhi
+VitalSupply,VitalSupply Co.,TRUE,88.0,4,Ahmedabad
+NovaPharma,NovaPharma Traders,FALSE,76.0,6,Surat

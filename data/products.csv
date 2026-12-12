@@ -1,0 +1,21 @@
+product_id,name,priority,unit,safety_stock_qty,safety_stock_days
+P01,Dolo 650 (strip of 15),essential,strip,200,0
+P02,Amoxicillin 500 (strip),critical,strip,140,7
+P03,ORS Sachet (21g),essential,sachet,150,5
+P04,Insulin Glargine Vial,critical,vial,45,7
+P05,Surgical Gloves (box),essential,box,60,5
+P06,Paracetamol Syrup 60ml,routine,bottle,40,3
+P07,Cetirizine 10mg (strip),routine,strip,75,3
+P08,Normal Saline 500ml,essential,bottle,120,5
+P09,Azithromycin 500 (strip),critical,strip,80,7
+P10,Omeprazole 20mg (strip),essential,strip,100,5
+P11,Sterile Bandage Roll,routine,roll,50,3
+P12,Ibuprofen 400 (strip),essential,strip,160,5
+P13,Disposable Syringe 5ml,critical,piece,350,7
+P14,Metformin 500 (strip),essential,strip,90,5
+P15,Ringer Lactate 500ml,essential,bottle,100,5
+P16,Ondansetron 4mg (strip),essential,strip,50,5
+P17,Adrenaline 1ml Ampoule,critical,ampoule,35,7
+P18,Meropenem 1g Vial,critical,vial,25,7
+P19,Chlorhexidine 500ml,routine,bottle,45,3
+P20,Sterile Gauze Swab (pack),routine,pack,30,3

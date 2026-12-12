@@ -1,0 +1,5 @@
+"SIMULATED, NOT SENT",PO-c52dcae2-CarePlus,CarePlus,c52dcae2-cc5d-4660-9a31-f173f5ea9fd5
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
+PO-c52dcae2-CarePlus,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,CarePlus,P05,Surgical Gloves (box),145,145.00,150.00,21175.00,2026-12-04,FALSE
+PO-c52dcae2-CarePlus,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,CarePlus,P16,Ondansetron 4mg (strip),50,28.50,0.00,1425.00,2026-12-04,FALSE
+PO-c52dcae2-CarePlus,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,CarePlus,P19,Chlorhexidine 500ml,120,21.50,50.00,2630.00,2026-12-04,FALSE

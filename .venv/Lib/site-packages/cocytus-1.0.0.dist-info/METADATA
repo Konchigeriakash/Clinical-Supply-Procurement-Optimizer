@@ -1,0 +1,17 @@
+Metadata-Version: 2.4
+Name: cocytus
+Version: 1.0.0
+Summary: Cocytus — Multi-Agent Clinical Supply Procurement Optimization System with MILP optimization and Human-in-the-Loop approval.
+Requires-Python: >=3.11
+Requires-Dist: fastapi>=0.115
+Requires-Dist: numpy>=1.26
+Requires-Dist: pandas>=2.0
+Requires-Dist: pydantic>=2.0
+Requires-Dist: reportlab>=4.0
+Requires-Dist: scipy>=1.11
+Requires-Dist: uvicorn>=0.30
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0; extra == "dev"
+Requires-Dist: ruff>=0.6; extra == "dev"
+Provides-Extra: llm
+Requires-Dist: anthropic>=0.40; extra == "llm"

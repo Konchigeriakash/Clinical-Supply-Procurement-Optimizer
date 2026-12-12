@@ -1,0 +1,14 @@
+fastapi>=0.115
+numpy>=1.26
+pandas>=2.0
+pydantic>=2.0
+reportlab>=4.0
+scipy>=1.11
+uvicorn>=0.30
+
+[dev]
+pytest>=8.0
+ruff>=0.6
+
+[llm]
+anthropic>=0.40

@@ -1,0 +1,12 @@
+"SIMULATED, NOT SENT",PLAN-3b85aaee,PO_COUNT=4
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,cost_inr,arrival_date
+PO-3b85aaee-ApexMed,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,ApexMed,P03,ORS Sachet (21g),530,8.80,4814.00,2026-12-05
+PO-3b85aaee-ApexMed,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,ApexMed,P12,Ibuprofen 400 (strip),710,10.90,7889.00,2026-12-04
+PO-3b85aaee-ApexMed,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,ApexMed,P14,Metformin 500 (strip),250,12.20,3050.00,2026-12-04
+PO-3b85aaee-HealthLine,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,HealthLine,P04,Insulin Glargine Vial,180,335.00,60550.00,2026-12-03
+PO-3b85aaee-HealthLine,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,HealthLine,P16,Ondansetron 4mg (strip),263,27.00,7201.00,2026-12-04
+PO-3b85aaee-MediSource,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,MediSource,P02,Amoxicillin 500 (strip),540,26.00,14240.00,2026-12-04
+PO-3b85aaee-MediSource,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,MediSource,P13,Disposable Syringe 5ml,1550,6.20,9610.00,2026-12-04
+PO-3b85aaee-MediSource,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,MediSource,P17,Adrenaline 1ml Ampoule,160,52.00,8320.00,2026-12-03
+PO-3b85aaee-MediSource,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,MediSource,P18,Meropenem 1g Vial,108,450.00,48850.00,2026-12-04
+PO-3b85aaee-QuickPharma,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,QuickPharma,P09,Azithromycin 500 (strip),334,46.00,15464.00,2026-12-03

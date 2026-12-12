@@ -1,0 +1,5 @@
+"SIMULATED, NOT SENT",PO-3b85aaee-ApexMed,ApexMed,3b85aaee-c47d-4032-a5ed-538b145b15c6
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
+PO-3b85aaee-ApexMed,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,ApexMed,P03,ORS Sachet (21g),530,8.80,150.00,4814.00,2026-12-05,FALSE
+PO-3b85aaee-ApexMed,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,ApexMed,P12,Ibuprofen 400 (strip),710,10.90,150.00,7889.00,2026-12-04,FALSE
+PO-3b85aaee-ApexMed,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,ApexMed,P14,Metformin 500 (strip),250,12.20,0.00,3050.00,2026-12-04,FALSE

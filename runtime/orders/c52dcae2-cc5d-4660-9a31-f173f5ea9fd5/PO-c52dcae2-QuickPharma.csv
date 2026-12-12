@@ -1,0 +1,3 @@
+"SIMULATED, NOT SENT",PO-c52dcae2-QuickPharma,QuickPharma,c52dcae2-cc5d-4660-9a31-f173f5ea9fd5
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
+PO-c52dcae2-QuickPharma,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,QuickPharma,P07,Cetirizine 10mg (strip),245,12.50,0.00,3062.50,2026-12-04,FALSE

@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cocytus — Clinical Supply Procurement</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">+</div>
+        <div>
+          <h1>Cocytus</h1>
+          <p class="brand-sub">Simple 3-Step Clinical Supply Ordering</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span id="sim-badge" class="badge badge-warn">SIMULATED, nothing is sent to suppliers</span>
+        <span id="plan-status-pill" class="badge badge-neutral">No active plan</span>
+        <span id="plan-version-pill" class="badge badge-neutral">v-</span>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Procurement workflow">
+      <button type="button" class="nav-tab is-active" data-page="setup">1. Overview &amp; Start</button>
+      <button type="button" class="nav-tab" data-page="decisions">2. Needs Your Decision</button>
+      <button type="button" class="nav-tab" data-page="orders">3. Orders &amp; Receiving</button>
+    </nav>
+  </header>
+
+  <div class="alerts-bar">
+    <div id="loading-banner" class="alert alert-info" role="status" hidden>Working on your request…</div>
+    <div id="error-banner" class="alert alert-error" role="alert" hidden></div>
+  </div>
+
+  <main class="container">
+    <!-- STEP 1: OVERVIEW & START -->
+    <section id="page-setup" class="page is-active" aria-labelledby="setup-heading">
+      <div class="page-head">
+        <div>
+          <h2 id="setup-heading">Monthly Setup &amp; Overview</h2>
+          <p class="page-desc">Pick your clinic supply list, month, and spending limit. We check what is on the shelf, what expires soon, and which trusted vendor gives the best on-time price.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Monthly Setup</h3>
+          <div class="form-grid">
+            <div class="field">
+              <label for="setup-dataset">Clinic Supply List</label>
+              <select id="setup-dataset"></select>
+            </div>
+            <div class="field">
+              <label for="setup-month">Order Month</label>
+              <input id="setup-month" type="month" value="2026-12">
+            </div>
+            <div class="field">
+              <label for="setup-budget">Monthly Budget Limit (INR)</label>
+              <input id="setup-budget" type="number" min="0" step="1000" value="180000">
+            </div>
+            <div class="field">
+              <label for="setup-planner">Your Name</label>
+              <input id="setup-planner" type="text" value="Dr. Sharma">
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="button" id="btn-find-needs" class="btn btn-primary">Find What We Need &rarr;</button>
+            <button type="button" id="btn-toggle-adjust" class="btn btn-secondary">Adjust Item Amounts (Optional)</button>
+            <button type="button" id="btn-validate-dataset" class="btn btn-secondary">Check Supply Files</button>
+          </div>
+          <p id="setup-status" class="status-note" role="status"></p>
+        </div>
+
+        <div class="card">
+          <h3>This Month's Money &amp; Shelf Check</h3>
+          <div class="budget-ledger-box" id="setup-ledger-box">
+            <div class="ledger-item">
+              <span class="ledger-label">Total Budget</span>
+              <strong id="setup-allocated">-</strong>
+            </div>
+            <div class="ledger-item">
+              <span class="ledger-label">Already Spent</span>
+              <strong id="setup-committed">-</strong>
+            </div>
+            <div class="ledger-item">
+              <span class="ledger-label">Left to Spend</span>
+              <strong id="setup-available">-</strong>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-box"><span class="kpi-label">Items Tracked</span><strong id="val-products">-</strong></div>
+            <div class="kpi-box"><span class="kpi-label">Vendors (Trusted)</span><strong id="val-suppliers">-</strong></div>
+            <div class="kpi-box"><span class="kpi-label">Price Quotes</span><strong id="val-quotes">-</strong></div>
+            <div class="kpi-box"><span class="kpi-label">Usage Records</span><strong id="val-usage">-</strong></div>
+            <div class="kpi-box"><span class="kpi-label">Shelf Batches</span><strong id="val-batches">-</strong></div>
+            <div class="kpi-box"><span class="kpi-label">On the Way</span><strong id="val-transit">-</strong></div>
+          </div>
+          <div class="meta-strip">
+            <span>Planning Date: <strong id="val-planning-date">-</strong></span>
+            <span>File Stamp: <code id="val-hash">-</code></span>
+          </div>
+
+          <hr class="divider">
+          <h4>Open a Saved Plan</h4>
+          <div class="inline-row">
+            <select id="saved-plans-select" aria-label="Saved plans"></select>
+            <button type="button" id="btn-load-saved-plan" class="btn btn-secondary">Open Plan</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Optional Pre-Run Item Overrides -->
+      <div id="adjust-items-card" class="card" hidden>
+        <div class="card-head-row">
+          <div>
+            <h3>Adjust Item Amounts Before Ordering (Optional)</h3>
+            <p class="muted">Change an item's priority, custom order amount, or delivery days if your clinic expects extra patients.</p>
+          </div>
+          <div class="actions">
+            <button type="button" id="btn-reset-need-overrides" class="btn btn-secondary">Reset Changes</button>
+            <button type="button" id="btn-run-from-adjust" class="btn btn-primary">Build Order Plan &rarr;</button>
+          </div>
+        </div>
+
+        <div class="kpi-row">
+          <div class="kpi-box"><span class="kpi-label">Items Checked</span><strong id="need-total-products">-</strong></div>
+          <div class="kpi-box"><span class="kpi-label">Items Needing Order</span><strong id="need-order-count">-</strong></div>
+          <div class="kpi-box"><span class="kpi-label">Custom Changes</span><strong id="need-override-count">0</strong></div>
+          <div class="kpi-box"><span class="kpi-label">Left to Spend</span><strong id="need-avail-budget">-</strong></div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Medicine / Supply</th>
+                <th scope="col">Importance</th>
+                <th scope="col" class="num">Used / mo</th>
+                <th scope="col" class="num">Good Stock</th>
+                <th scope="col" class="num">On the Way</th>
+                <th scope="col" class="num">Safety Cushion</th>
+                <th scope="col" class="num">Suggested Order</th>
+                <th scope="col" class="num">Your Amount</th>
+                <th scope="col" class="num">Needed Within (Days)</th>
+                <th scope="col">Notes</th>
+              </tr>
+            </thead>
+            <tbody id="requirements-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: NEEDS YOUR DECISION -->
+    <section id="page-decisions" class="page" aria-labelledby="decisions-heading">
+      <div class="page-head">
+        <div>
+          <h2 id="decisions-heading">Needs Your Decision</h2>
+          <p class="page-desc">Most items are handled automatically within your budget. Review only the items below that need your choice, then head to sign-off.</p>
+        </div>
+        <div class="actions">
+          <button type="button" id="btn-goto-orders" class="btn btn-primary">Go to Sign-Off &rarr;</button>
+        </div>
+      </div>
+
+      <div id="decisions-empty" class="card empty-state">
+        No order plan created yet. Start on Step 1 by clicking <strong>Find What We Need &rarr;</strong>.
+      </div>
+
+      <div id="decisions-content" hidden>
+        <div class="kpi-row">
+          <div class="kpi-box"><span class="kpi-label">Life-Saving Covered</span><strong id="dec-crit">-</strong></div>
+          <div class="kpi-box"><span class="kpi-label">Essential Covered</span><strong id="dec-ess">-</strong></div>
+          <div class="kpi-box"><span class="kpi-label">Routine Covered</span><strong id="dec-rout">-</strong></div>
+          <div class="kpi-box"><span class="kpi-label">Planned Spend</span><strong id="dec-spent">-</strong></div>
+          <div class="kpi-box"><span class="kpi-label">Budget Left</span><strong id="dec-remaining">-</strong></div>
+        </div>
+
+        <div class="auto-handled-box">
+          <div>
+            <h3>Everything Else is Handled (<span id="auto-handled-count">0</span> items)</h3>
+            <p id="auto-handled-text">-</p>
+          </div>
+          <div class="actions">
+            <button type="button" id="btn-toggle-full-table" class="btn btn-secondary">Show Full 20-Item List</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <div>
+              <h3>Items Needing Your Decision (<span id="decision-cards-count">0</span>)</h3>
+              <p id="dec-exec-summary" class="muted"></p>
+            </div>
+          </div>
+          <div id="decision-cards-list" class="decision-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="budget-action-bar">
+            <div>
+              <h3>Want to Change This Month's Budget?</h3>
+              <p class="muted">Adjust the spending cap and recalculate all orders automatically.</p>
+            </div>
+            <div class="inline-row">
+              <label for="sum-recalc-budget" class="sr-only">Monthly budget in INR</label>
+              <input id="sum-recalc-budget" type="number" min="0" step="1000" aria-label="Monthly budget in INR">
+              <button type="button" id="btn-recalc-budget" class="btn btn-secondary">Recalculate Plan</button>
+              <button type="button" id="btn-goto-orders-bottom" class="btn btn-primary">Go to Sign-Off &rarr;</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Full 20-Item Table + Vendor Inspector -->
+        <div id="full-table-card" class="card" hidden>
+          <div class="card-head-row">
+            <div>
+              <h3>Full Item List &amp; Vendor Choices</h3>
+              <p class="muted">Click <strong>Inspect Vendors &amp; Math</strong> on any row to see why a supplier won or lost and how the quantity was calculated.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Medicine / Supply</th>
+                  <th scope="col">Importance</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" class="num">Needed</th>
+                  <th scope="col" class="num">Ordered</th>
+                  <th scope="col" class="num">Short</th>
+                  <th scope="col">Chosen Vendor(s)</th>
+                  <th scope="col">Arrives</th>
+                  <th scope="col" class="num">Cost</th>
+                  <th scope="col">Details</th>
+                </tr>
+              </thead>
+              <tbody id="full-items-tbody"></tbody>
+            </table>
+          </div>
+
+          <div id="vendor-inspector-panel" class="inspector-panel" hidden>
+            <div class="card-head-row">
+              <h4 id="inspector-title">Item Details</h4>
+              <button type="button" id="btn-close-inspector" class="btn btn-sm btn-secondary">Close Details</button>
+            </div>
+            <p id="inspector-summary" class="muted"></p>
+            <div class="grid-2">
+              <div>
+                <h4>All Vendor Price Quotes</h4>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Vendor</th>
+                        <th scope="col">Result</th>
+                        <th scope="col" class="num">Unit Price</th>
+                        <th scope="col" class="num">Fee</th>
+                        <th scope="col" class="num">Min Order</th>
+                        <th scope="col" class="num">Delivery</th>
+                        <th scope="col">Why Chosen or Skipped</th>
+                      </tr>
+                    </thead>
+                    <tbody id="inspector-quotes-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <h4>How We Calculated This Need</h4>
+                <div id="inspector-trace-box" class="trace-box"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 3: ORDERS & RECEIVING -->
+    <section id="page-orders" class="page" aria-labelledby="orders-heading">
+      <div class="page-head">
+        <div>
+          <h2 id="orders-heading">Orders &amp; Receiving</h2>
+          <p class="page-desc">Sign off to create simulated supplier order slips, download CSV/PDF copies, and mark shipments as delivered when boxes arrive.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Final Sign-Off</h3>
+          <div id="approval-plan-meta" class="meta-strip">
+            <span>Plan ID: <code id="app-plan-id">-</code></span>
+            <span>Status: <strong id="app-plan-status">-</strong></span>
+            <span>Month: <strong id="app-plan-month">-</strong></span>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="app-user">Signed By (Your Name)</label>
+              <input id="app-user" type="text" value="Dr. Sharma">
+            </div>
+            <div class="field">
+              <label for="app-note">Note (Optional)</label>
+              <input id="app-note" type="text" placeholder="Approved for monthly cycle">
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="button" id="btn-approve-plan" class="btn btn-primary">Approve &amp; Create Order Slips</button>
+          </div>
+
+          <hr class="divider">
+
+          <div class="field">
+            <label for="rej-reason">Reason for Rejecting (Required to Reject)</label>
+            <input id="rej-reason" type="text" placeholder="Explain why this plan is being rejected">
+          </div>
+          <div class="actions">
+            <button type="button" id="btn-reject-plan" class="btn btn-danger">Reject Plan</button>
+          </div>
+          <p id="approval-status-msg" class="status-note" role="status"></p>
+        </div>
+
+        <div class="card">
+          <h3>Order Slips for This Plan (Simulated)</h3>
+          <p class="muted">Every order slip is a local test record (CSV &amp; PDF). Nothing is sent over the internet.</p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Order Slip</th>
+                  <th scope="col">Vendor</th>
+                  <th scope="col" class="num">Total (INR)</th>
+                  <th scope="col">Download</th>
+                </tr>
+              </thead>
+              <tbody id="current-orders-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head-row">
+          <div>
+            <h3>Incoming Deliveries (Mark Arrived)</h3>
+            <p class="muted">When boxes reach your clinic, click <strong>Mark Arrived</strong> so future plans know the shipment landed.</p>
+          </div>
+          <button type="button" id="btn-refresh-deliveries" class="btn btn-secondary">Refresh Deliveries</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Order Slip</th>
+                <th scope="col">Medicine / Supply</th>
+                <th scope="col">Vendor</th>
+                <th scope="col" class="num">Ordered Qty</th>
+                <th scope="col">Expected Date</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody id="incoming-deliveries-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Received Delivery Log</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Order Slip</th>
+                  <th scope="col">Medicine</th>
+                  <th scope="col">Vendor</th>
+                  <th scope="col" class="num">Received</th>
+                  <th scope="col">Arrival Status</th>
+                </tr>
+              </thead>
+              <tbody id="received-deliveries-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <h3>Past Order Slips</h3>
+            <button type="button" id="btn-refresh-history" class="btn btn-secondary">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Order Slip</th>
+                  <th scope="col">Vendor</th>
+                  <th scope="col" class="num">Total (INR)</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Files</th>
+                </tr>
+              </thead>
+              <tbody id="history-orders-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

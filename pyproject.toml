@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cocytus"
+version = "1.0.0"
+description = "Cocytus — Multi-Agent Clinical Supply Procurement Optimization System with MILP optimization and Human-in-the-Loop approval."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "numpy>=1.26",
+    "pandas>=2.0",
+    "pydantic>=2.0",
+    "reportlab>=4.0",
+    "scipy>=1.11",
+    "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+llm = [
+    "anthropic>=0.40",
+]
+
+[project.scripts]
+cocytus = "cocytus.cli:main"
+cocytus-api = "cocytus.api:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+norecursedirs = [".git", "__pycache__", "runtime", "logs"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]

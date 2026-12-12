@@ -1,0 +1,6 @@
+"SIMULATED, NOT SENT",PO-3b85aaee-MediSource,MediSource,3b85aaee-c47d-4032-a5ed-538b145b15c6
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
+PO-3b85aaee-MediSource,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,MediSource,P02,Amoxicillin 500 (strip),540,26.00,200.00,14240.00,2026-12-04,FALSE
+PO-3b85aaee-MediSource,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,MediSource,P13,Disposable Syringe 5ml,1550,6.20,0.00,9610.00,2026-12-04,FALSE
+PO-3b85aaee-MediSource,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,MediSource,P17,Adrenaline 1ml Ampoule,160,52.00,0.00,8320.00,2026-12-03,FALSE
+PO-3b85aaee-MediSource,"SIMULATED, NOT SENT",3b85aaee-c47d-4032-a5ed-538b145b15c6,MediSource,P18,Meropenem 1g Vial,108,450.00,250.00,48850.00,2026-12-04,FALSE

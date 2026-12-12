@@ -1,0 +1,904 @@
+"""SQLite persistence layer (stdlib sqlite3) for plans, audit log, and simulated orders."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Iterator
+
+if TYPE_CHECKING:
+    from cocytus.coordinator.plan import SupplyPlan
+
+DEFAULT_DB_PATH = Path("runtime") / "cocytus.db"
+
+_SCHEMA_SQL = (
+    """
+    CREATE TABLE IF NOT EXISTS plans (
+        plan_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        parent_plan_id TEXT,
+        status TEXT NOT NULL,
+        dataset_dir TEXT NOT NULL,
+        dataset_hash TEXT NOT NULL,
+        budget_inr REAL NOT NULL,
+        created_at TEXT NOT NULL,
+        plan_json TEXT NOT NULL,
+        PRIMARY KEY (plan_id, version)
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_plans_created ON plans(created_at DESC, version DESC);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        event TEXT NOT NULL,
+        plan_id TEXT,
+        actor TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_audit_plan ON audit(plan_id, id DESC);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_id TEXT NOT NULL,
+        po_number TEXT NOT NULL,
+        supplier_id TEXT NOT NULL,
+        total_inr REAL NOT NULL,
+        csv_path TEXT NOT NULL,
+        pdf_path TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (plan_id, po_number)
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_orders_plan ON orders(plan_id, po_number);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS monthly_ledger (
+        dataset_dir TEXT NOT NULL,
+        month TEXT NOT NULL,
+        allocated_budget_inr REAL NOT NULL,
+        committed_budget_inr REAL NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (dataset_dir, month)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS committed_plans (
+        plan_id TEXT PRIMARY KEY,
+        dataset_dir TEXT NOT NULL,
+        month TEXT NOT NULL,
+        spent_inr REAL NOT NULL,
+        committed_at TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS incoming_po_stock (
+        plan_id TEXT NOT NULL,
+        po_number TEXT NOT NULL,
+        dataset_dir TEXT NOT NULL DEFAULT '',
+        product_id TEXT NOT NULL,
+        supplier_id TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        arrival_date TEXT NOT NULL,
+        PRIMARY KEY (plan_id, product_id, supplier_id)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS received_deliveries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_id TEXT NOT NULL,
+        po_number TEXT NOT NULL,
+        dataset_dir TEXT NOT NULL DEFAULT '',
+        product_id TEXT NOT NULL,
+        supplier_id TEXT NOT NULL,
+        ordered_qty INTEGER NOT NULL,
+        received_qty INTEGER NOT NULL,
+        expected_arrival_date TEXT NOT NULL,
+        actual_arrival_date TEXT NOT NULL,
+        on_time INTEGER NOT NULL,
+        received_by TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        UNIQUE (plan_id, product_id, supplier_id)
+    );
+    """,
+)
+
+
+def resolve_db_path(db_path: str | Path | None = None) -> Path:
+    """Resolve the active SQLite database path (explicit > COCYTUS_DB / CLINIC_DB env > runtime/cocytus.db)."""
+    if db_path is not None:
+        return Path(db_path)
+    env_path = (os.environ.get("COCYTUS_DB") or os.environ.get("CLINIC_DB") or "").strip()
+    if env_path:
+        return Path(env_path)
+    return DEFAULT_DB_PATH
+
+
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    for stmt in _SCHEMA_SQL:
+        conn.execute(stmt)
+    cols = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(incoming_po_stock)").fetchall()
+    }
+    if "dataset_dir" not in cols:
+        conn.execute(
+            "ALTER TABLE incoming_po_stock ADD COLUMN dataset_dir TEXT NOT NULL DEFAULT ''"
+        )
+        conn.execute(
+            """
+            UPDATE incoming_po_stock
+            SET dataset_dir = COALESCE(
+                (SELECT cp.dataset_dir FROM committed_plans cp WHERE cp.plan_id = incoming_po_stock.plan_id),
+                ''
+            )
+            WHERE dataset_dir = ''
+            """
+        )
+
+
+@contextmanager
+def _connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+    path = resolve_db_path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_schema(conn)
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(db_path: str | Path | None = None) -> Path:
+    """Create database file and all required tables if they do not exist."""
+    resolved = resolve_db_path(db_path)
+    with _connect(resolved):
+        pass
+    return resolved
+
+
+def upsert_plan(plan: SupplyPlan, db_path: str | Path | None = None) -> Path:
+    """Insert or update a SupplyPlan record in the plans table."""
+    resolved = resolve_db_path(db_path)
+    with _connect(resolved) as conn:
+        conn.execute(
+            """
+            INSERT INTO plans (
+                plan_id, version, parent_plan_id, status, dataset_dir,
+                dataset_hash, budget_inr, created_at, plan_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(plan_id, version) DO UPDATE SET
+                parent_plan_id = excluded.parent_plan_id,
+                status = excluded.status,
+                dataset_dir = excluded.dataset_dir,
+                dataset_hash = excluded.dataset_hash,
+                budget_inr = excluded.budget_inr,
+                created_at = excluded.created_at,
+                plan_json = excluded.plan_json
+            """,
+            (
+                plan.plan_id,
+                int(plan.version),
+                plan.parent_plan_id,
+                plan.status,
+                plan.dataset_dir,
+                plan.dataset_hash,
+                float(plan.config.monthly_budget_inr),
+                plan.created_at.isoformat(),
+                plan.model_dump_json(),
+            ),
+        )
+    return resolved
+
+
+def fetch_plan(
+    plan_id: str,
+    *,
+    version: int | None = None,
+    db_path: str | Path | None = None,
+) -> SupplyPlan:
+    """Load a SupplyPlan by plan_id (latest version unless version is specified)."""
+    from cocytus.coordinator.plan import SupplyPlan
+
+    with _connect(db_path) as conn:
+        if version is not None:
+            row = conn.execute(
+                "SELECT plan_json FROM plans WHERE plan_id = ? AND version = ?",
+                (plan_id, int(version)),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT plan_json FROM plans WHERE plan_id = ? ORDER BY version DESC LIMIT 1",
+                (plan_id,),
+            ).fetchone()
+    if row is None:
+        raise FileNotFoundError(f"Plan not found: {plan_id}")
+    return SupplyPlan.model_validate_json(row["plan_json"])
+
+
+def fetch_all_plans(db_path: str | Path | None = None) -> list[SupplyPlan]:
+    """Return all saved SupplyPlans compatible with current schema, sorted newest-first."""
+    from pydantic import ValidationError
+
+    from cocytus.coordinator.plan import SupplyPlan
+
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT plan_json FROM plans ORDER BY created_at DESC, version DESC, plan_id DESC"
+        ).fetchall()
+    plans: list[SupplyPlan] = []
+    for row in rows:
+        try:
+            plans.append(SupplyPlan.model_validate_json(row["plan_json"]))
+        except ValidationError:
+            # Skip incompatible legacy-schema rows from older versions
+            continue
+    return plans
+
+
+def insert_audit(
+    *,
+    ts: str,
+    event: str,
+    plan_id: str | None,
+    actor: str,
+    payload: dict[str, Any] | str,
+    db_path: str | Path | None = None,
+) -> int:
+    """Insert an audit row using parameterized SQL and return its row id."""
+    payload_json = payload if isinstance(payload, str) else json.dumps(payload, default=str)
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO audit (ts, event, plan_id, actor, payload_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (ts, event, plan_id, actor, payload_json),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def insert_audit_batch(
+    rows: list[tuple[str, str, str | None, str, dict[str, Any] | str]],
+    db_path: str | Path | None = None,
+) -> None:
+    """Insert multiple audit rows inside a single SQLite transaction."""
+    if not rows:
+        return
+    params = [
+        (
+            ts,
+            event,
+            plan_id,
+            actor,
+            payload if isinstance(payload, str) else json.dumps(payload, default=str),
+        )
+        for ts, event, plan_id, actor, payload in rows
+    ]
+    with _connect(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO audit (ts, event, plan_id, actor, payload_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            params,
+        )
+
+
+def claim_plan_for_approval(
+    plan_id: str,
+    version: int,
+    db_path: str | Path | None = None,
+) -> tuple[bool, str | None]:
+    """Atomically claim a pending/edited plan for approval using BEGIN IMMEDIATE.
+
+    Returns (True, prior_status) if claimed, or (False, current_status) if already
+    claimed or in another state.
+    """
+    resolved = resolve_db_path(db_path)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(resolved), timeout=30.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status FROM plans WHERE plan_id = ? AND version = ?",
+            (plan_id, int(version)),
+        ).fetchone()
+        if row is None:
+            conn.execute("ROLLBACK")
+            return (False, None)
+        cur_status = str(row["status"])
+        if cur_status not in ("pending_approval", "edited"):
+            conn.execute("ROLLBACK")
+            return (False, cur_status)
+        conn.execute(
+            "UPDATE plans SET status = 'approving' WHERE plan_id = ? AND version = ? AND status = ?",
+            (plan_id, int(version), cur_status),
+        )
+        conn.execute("COMMIT")
+        return (True, cur_status)
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def supersede_and_save_plan(
+    parent_plan_id: str,
+    parent_version: int,
+    edited_plan: SupplyPlan,
+    db_path: str | Path | None = None,
+) -> tuple[bool, str | None]:
+    """Atomically mark parent plan as superseded and insert the new edited SupplyPlan.
+
+    Returns (True, prior_status) on success, or (False, current_status) if the parent
+    plan is not in an editable state ('pending_approval' or 'edited').
+    """
+    from cocytus.coordinator.plan import SupplyPlan as _SupplyPlan
+
+    resolved = resolve_db_path(db_path)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(resolved), timeout=30.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status, plan_json FROM plans WHERE plan_id = ? AND version = ?",
+            (parent_plan_id, int(parent_version)),
+        ).fetchone()
+        if row is None:
+            conn.execute("ROLLBACK")
+            return (False, None)
+        cur_status = str(row["status"])
+        if cur_status not in ("pending_approval", "edited"):
+            conn.execute("ROLLBACK")
+            return (False, cur_status)
+        parent_obj = _SupplyPlan.model_validate_json(row["plan_json"]).model_copy(
+            update={"status": "superseded"}
+        )
+        conn.execute(
+            "UPDATE plans SET status = 'superseded', plan_json = ? WHERE plan_id = ? AND version = ?",
+            (parent_obj.model_dump_json(), parent_plan_id, int(parent_version)),
+        )
+        conn.execute(
+            """
+            INSERT INTO plans (
+                plan_id, version, parent_plan_id, status, dataset_dir,
+                dataset_hash, budget_inr, created_at, plan_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(plan_id, version) DO UPDATE SET
+                parent_plan_id = excluded.parent_plan_id,
+                status = excluded.status,
+                dataset_dir = excluded.dataset_dir,
+                dataset_hash = excluded.dataset_hash,
+                budget_inr = excluded.budget_inr,
+                created_at = excluded.created_at,
+                plan_json = excluded.plan_json
+            """,
+            (
+                edited_plan.plan_id,
+                int(edited_plan.version),
+                edited_plan.parent_plan_id,
+                edited_plan.status,
+                edited_plan.dataset_dir,
+                edited_plan.dataset_hash,
+                float(edited_plan.config.monthly_budget_inr),
+                edited_plan.created_at.isoformat(),
+                edited_plan.model_dump_json(),
+            ),
+        )
+        conn.execute("COMMIT")
+        return (True, cur_status)
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def query_audit(
+    *,
+    plan_id: str | None = None,
+    limit: int | None = None,
+    db_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Query audit rows ordered oldest-to-newest (or newest `limit` rows if limit is set)."""
+    with _connect(db_path) as conn:
+        if plan_id is not None and limit is not None and limit > 0:
+            rows = conn.execute(
+                """
+                SELECT id, ts, event, plan_id, actor, payload_json
+                FROM (
+                    SELECT id, ts, event, plan_id, actor, payload_json
+                    FROM audit
+                    WHERE plan_id = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                )
+                ORDER BY id ASC
+                """,
+                (plan_id, int(limit)),
+            ).fetchall()
+        elif plan_id is not None:
+            rows = conn.execute(
+                """
+                SELECT id, ts, event, plan_id, actor, payload_json
+                FROM audit
+                WHERE plan_id = ?
+                ORDER BY id ASC
+                """,
+                (plan_id,),
+            ).fetchall()
+        elif limit is not None and limit > 0:
+            rows = conn.execute(
+                """
+                SELECT id, ts, event, plan_id, actor, payload_json
+                FROM (
+                    SELECT id, ts, event, plan_id, actor, payload_json
+                    FROM audit
+                    ORDER BY id DESC
+                    LIMIT ?
+                )
+                ORDER BY id ASC
+                """,
+                (int(limit),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, ts, event, plan_id, actor, payload_json FROM audit ORDER BY id ASC"
+            ).fetchall()
+
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        results.append(
+            {
+                "id": int(row["id"]),
+                "ts": row["ts"],
+                "event": row["event"],
+                "plan_id": row["plan_id"],
+                "actor": row["actor"],
+                "payload": json.loads(row["payload_json"]),
+            }
+        )
+    return results
+
+
+def insert_order_record(
+    *,
+    plan_id: str,
+    po_number: str,
+    supplier_id: str,
+    total_inr: float,
+    csv_path: str,
+    pdf_path: str,
+    created_at: str,
+    db_path: str | Path | None = None,
+) -> int:
+    """Insert or update a simulated PO row in the orders table."""
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO orders (
+                plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(plan_id, po_number) DO UPDATE SET
+                supplier_id = excluded.supplier_id,
+                total_inr = excluded.total_inr,
+                csv_path = excluded.csv_path,
+                pdf_path = excluded.pdf_path,
+                created_at = excluded.created_at
+            """,
+            (
+                plan_id,
+                po_number,
+                supplier_id,
+                float(total_inr),
+                csv_path,
+                pdf_path,
+                created_at,
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def query_orders(
+    plan_id: str,
+    db_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return all simulated PO records for a plan_id sorted by po_number."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
+            FROM orders
+            WHERE plan_id = ?
+            ORDER BY po_number ASC
+            """,
+            (plan_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def fetch_order_by_po(
+    plan_id: str,
+    po_number: str,
+    db_path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Return a single simulated PO record for (plan_id, po_number) or None."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
+            FROM orders
+            WHERE plan_id = ? AND po_number = ?
+            """,
+            (plan_id, po_number),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def delete_orders_for_plan(
+    plan_id: str,
+    db_path: str | Path | None = None,
+) -> None:
+    """Remove all order records for a plan_id (used on approval rollback)."""
+    with _connect(db_path) as conn:
+        conn.execute("DELETE FROM orders WHERE plan_id = ?", (plan_id,))
+
+
+def query_all_orders(
+    db_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return all simulated PO records across all plans sorted newest-first."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
+            FROM orders
+            ORDER BY created_at DESC, po_number ASC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_monthly_committed(
+    dataset_dir: str,
+    month: str,
+    db_path: str | Path | None = None,
+) -> float:
+    """Return total committed spend recorded in SQLite for (dataset_dir, month)."""
+    norm_dir = str(Path(dataset_dir).resolve())
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT COALESCE(SUM(spent_inr), 0.0) AS total_committed
+            FROM committed_plans
+            WHERE dataset_dir = ? AND month = ?
+            """,
+            (norm_dir, month),
+        ).fetchone()
+    return round(float(row["total_committed"] or 0.0), 2) if row else 0.0
+
+
+def record_plan_commitment(
+    *,
+    plan_id: str,
+    dataset_dir: str,
+    month: str,
+    allocated_inr: float,
+    spent_inr: float,
+    incoming_items: list[tuple[str, str, str, str, int, str]],
+    committed_at: str,
+    db_path: str | Path | None = None,
+) -> bool:
+    """Idempotently record committed budget and incoming PO stock for an approved plan.
+
+    Returns True if newly recorded, False if already committed for this plan_id.
+    """
+    norm_dir = str(Path(dataset_dir).resolve())
+    with _connect(db_path) as conn:
+        existing = conn.execute(
+            "SELECT 1 FROM committed_plans WHERE plan_id = ?",
+            (plan_id,),
+        ).fetchone()
+        if existing is not None:
+            return False
+        conn.execute(
+            """
+            INSERT INTO committed_plans (plan_id, dataset_dir, month, spent_inr, committed_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (plan_id, norm_dir, month, float(spent_inr), committed_at),
+        )
+        total_row = conn.execute(
+            "SELECT COALESCE(SUM(spent_inr), 0.0) AS s FROM committed_plans WHERE dataset_dir = ? AND month = ?",
+            (norm_dir, month),
+        ).fetchone()
+        total_committed = round(float(total_row["s"] or 0.0), 2) if total_row else float(spent_inr)
+        conn.execute(
+            """
+            INSERT INTO monthly_ledger (dataset_dir, month, allocated_budget_inr, committed_budget_inr, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(dataset_dir, month) DO UPDATE SET
+                allocated_budget_inr = excluded.allocated_budget_inr,
+                committed_budget_inr = excluded.committed_budget_inr,
+                updated_at = excluded.updated_at
+            """,
+            (norm_dir, month, float(allocated_inr), total_committed, committed_at),
+        )
+        if incoming_items:
+            normalized_items = [
+                (p_id, po_num, norm_dir, prod_id, sup_id, qty, arr_date)
+                for p_id, po_num, prod_id, sup_id, qty, arr_date in incoming_items
+            ]
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO incoming_po_stock
+                    (plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                normalized_items,
+            )
+    return True
+
+
+def rollback_plan_commitment(
+    plan_id: str,
+    db_path: str | Path | None = None,
+) -> None:
+    """Remove committed budget and incoming stock records for plan_id (on rollback)."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT dataset_dir, month FROM committed_plans WHERE plan_id = ?",
+            (plan_id,),
+        ).fetchone()
+        conn.execute("DELETE FROM committed_plans WHERE plan_id = ?", (plan_id,))
+        conn.execute("DELETE FROM incoming_po_stock WHERE plan_id = ?", (plan_id,))
+        if row is not None:
+            norm_dir = str(row["dataset_dir"])
+            month = str(row["month"])
+            total_row = conn.execute(
+                "SELECT COALESCE(SUM(spent_inr), 0.0) AS s FROM committed_plans WHERE dataset_dir = ? AND month = ?",
+                (norm_dir, month),
+            ).fetchone()
+            total_committed = round(float(total_row["s"] or 0.0), 2) if total_row else 0.0
+            conn.execute(
+                """
+                UPDATE monthly_ledger
+                SET committed_budget_inr = ?
+                WHERE dataset_dir = ? AND month = ?
+                """,
+                (total_committed, norm_dir, month),
+            )
+
+
+def query_incoming_po_stock(
+    dataset_dir: str | None = None,
+    db_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return recorded incoming PO stock items (scoped to dataset_dir when provided)."""
+    with _connect(db_path) as conn:
+        if dataset_dir is not None:
+            norm_dir = str(Path(dataset_dir).resolve())
+            rows = conn.execute(
+                """
+                SELECT plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date
+                FROM incoming_po_stock
+                WHERE dataset_dir = ?
+                ORDER BY arrival_date ASC, po_number ASC
+                """,
+                (norm_dir,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date
+                FROM incoming_po_stock
+                ORDER BY arrival_date ASC, po_number ASC
+                """
+            ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def mark_incoming_delivery_received(
+    *,
+    plan_id: str,
+    product_id: str,
+    supplier_id: str,
+    received_qty: int,
+    actual_arrival_date: str,
+    received_by: str,
+    received_at: str,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Atomically mark an incoming PO delivery as received and remove it from incoming_po_stock."""
+    resolved = resolve_db_path(db_path)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(resolved), timeout=30.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """
+            SELECT plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date
+            FROM incoming_po_stock
+            WHERE plan_id = ? AND product_id = ? AND supplier_id = ?
+            """,
+            (plan_id, product_id, supplier_id),
+        ).fetchone()
+        if row is None:
+            conn.execute("ROLLBACK")
+            raise FileNotFoundError(
+                f"Incoming delivery not found for plan='{plan_id}', product='{product_id}', supplier='{supplier_id}'"
+            )
+
+        ordered_qty = int(row["qty"])
+        expected_date = str(row["arrival_date"])
+        on_time = 1 if actual_arrival_date <= expected_date else 0
+        po_number = str(row["po_number"])
+        ds_dir = str(row["dataset_dir"])
+
+        conn.execute(
+            """
+            INSERT INTO received_deliveries (
+                plan_id, po_number, dataset_dir, product_id, supplier_id,
+                ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
+                on_time, received_by, received_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(plan_id, product_id, supplier_id) DO UPDATE SET
+                received_qty = excluded.received_qty,
+                actual_arrival_date = excluded.actual_arrival_date,
+                on_time = excluded.on_time,
+                received_by = excluded.received_by,
+                received_at = excluded.received_at
+            """,
+            (
+                plan_id,
+                po_number,
+                ds_dir,
+                product_id,
+                supplier_id,
+                ordered_qty,
+                int(received_qty),
+                expected_date,
+                actual_arrival_date,
+                on_time,
+                received_by,
+                received_at,
+            ),
+        )
+        conn.execute(
+            """
+            DELETE FROM incoming_po_stock
+            WHERE plan_id = ? AND product_id = ? AND supplier_id = ?
+            """,
+            (plan_id, product_id, supplier_id),
+        )
+        conn.execute("COMMIT")
+        return {
+            "plan_id": plan_id,
+            "po_number": po_number,
+            "dataset_dir": ds_dir,
+            "product_id": product_id,
+            "supplier_id": supplier_id,
+            "ordered_qty": ordered_qty,
+            "received_qty": int(received_qty),
+            "expected_arrival_date": expected_date,
+            "actual_arrival_date": actual_arrival_date,
+            "on_time": bool(on_time),
+            "received_by": received_by,
+            "received_at": received_at,
+        }
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def query_received_deliveries(
+    dataset_dir: str | None = None,
+    db_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return logged received deliveries sorted newest-first."""
+    with _connect(db_path) as conn:
+        if dataset_dir is not None:
+            norm_dir = str(Path(dataset_dir).resolve())
+            rows = conn.execute(
+                """
+                SELECT plan_id, po_number, dataset_dir, product_id, supplier_id,
+                       ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
+                       on_time, received_by, received_at
+                FROM received_deliveries
+                WHERE dataset_dir = ?
+                ORDER BY received_at DESC, po_number ASC
+                """,
+                (norm_dir,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT plan_id, po_number, dataset_dir, product_id, supplier_id,
+                       ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
+                       on_time, received_by, received_at
+                FROM received_deliveries
+                ORDER BY received_at DESC, po_number ASC
+                """
+            ).fetchall()
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        item["on_time"] = bool(item["on_time"])
+        results.append(item)
+    return results
+
+
+def migrate_json_plans(
+    plans_dir: str | Path = Path("runtime") / "plans",
+    db_path: str | Path | None = None,
+) -> int:
+    """One-time migration helper importing legacy runtime/plans/*.json into SQLite."""
+    from cocytus.coordinator.plan import SupplyPlan
+
+    directory = Path(plans_dir)
+    if not directory.is_dir():
+        return 0
+    migrated = 0
+    with _connect(db_path) as conn:
+        for json_path in sorted(directory.glob("*.json")):
+            plan = SupplyPlan.model_validate_json(json_path.read_text(encoding="utf-8"))
+            existing = conn.execute(
+                "SELECT 1 FROM plans WHERE plan_id = ? AND version = ?",
+                (plan.plan_id, int(plan.version)),
+            ).fetchone()
+            if existing is not None:
+                continue
+            conn.execute(
+                """
+                INSERT INTO plans (
+                    plan_id, version, parent_plan_id, status, dataset_dir,
+                    dataset_hash, budget_inr, created_at, plan_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    plan.plan_id,
+                    int(plan.version),
+                    plan.parent_plan_id,
+                    plan.status,
+                    plan.dataset_dir,
+                    plan.dataset_hash,
+                    float(plan.config.monthly_budget_inr),
+                    plan.created_at.isoformat(),
+                    plan.model_dump_json(),
+                ),
+            )
+            migrated += 1
+    return migrated
