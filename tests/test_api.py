@@ -1,0 +1,187 @@
+"""FastAPI integration tests using isolated temp directories and TestClient."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from cocytus.api import create_app
+
+
+def _make_client(copied_data_dir: Path, tmp_path: Path) -> TestClient:
+    app = create_app(
+        data_dir=copied_data_dir,
+        runtime_datasets_dir=tmp_path / "runtime_datasets",
+        plans_dir=tmp_path / "plans",
+        orders_dir=tmp_path / "orders",
+        audit_log_path=tmp_path / "audit.jsonl",
+        db_path=tmp_path / "cocytus.db",
+    )
+    return TestClient(app)
+
+
+def test_api_health_config_validate_and_datasets(
+    copied_data_dir: Path,
+    tmp_path: Path,
+) -> None:
+    client = _make_client(copied_data_dir, tmp_path)
+
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+    assert health.headers["X-Content-Type-Options"] == "nosniff"
+    assert "Content-Security-Policy" in health.headers
+
+    cfg = client.get("/api/config", params={"dataset_dir": str(copied_data_dir)})
+    assert cfg.status_code == 200
+    assert cfg.json()["allocated_budget_inr"] == 180000.0
+
+    val = client.get("/api/dataset/validate", params={"dataset_dir": str(copied_data_dir)})
+    assert val.status_code == 200
+    assert val.json()["valid"] is True
+
+    datasets = client.get("/api/datasets")
+    assert datasets.status_code == 200
+    assert len(datasets.json()["datasets"]) >= 1
+
+
+def test_api_run_override_approve_orders_and_receive(
+    copied_data_dir: Path,
+    tmp_path: Path,
+) -> None:
+    client = _make_client(copied_data_dir, tmp_path)
+
+    run_resp = client.post(
+        "/api/run",
+        json={"dataset_dir": str(copied_data_dir), "user": "Dr. Rao"},
+    )
+    assert run_resp.status_code == 200
+    plan_id = run_resp.json()["plan"]["plan_id"]
+
+    get_resp = client.get(f"/api/plan/{plan_id}")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["plan"]["status"] == "pending_approval"
+
+    override_resp = client.post(
+        f"/api/plan/{plan_id}/override",
+        json={
+            "user": "Dr. Rao",
+            "edits": [{"kind": "budget_change", "budget_inr": 195000.0}],
+        },
+    )
+    assert override_resp.status_code == 200
+    edited_id = override_resp.json()["plan"]["plan_id"]
+    assert override_resp.json()["plan"]["status"] == "edited"
+
+    approve_resp = client.post(
+        f"/api/plan/{edited_id}/approve",
+        json={"user": "Dr. Sharma", "note": "Approved via API test"},
+    )
+    assert approve_resp.status_code == 200
+    assert approve_resp.json()["plan"]["status"] == "approved"
+
+    orders_resp = client.get(f"/api/plan/{edited_id}/orders")
+    assert orders_resp.status_code == 200
+    orders = orders_resp.json()["orders"]
+    assert len(orders) > 0
+
+    csv_dl = client.get(orders[0]["csv_url"])
+    assert csv_dl.status_code == 200
+    assert "SIMULATED, NOT SENT" in csv_dl.text
+
+    pdf_dl = client.get(orders[0]["pdf_url"])
+    assert pdf_dl.status_code == 200
+    assert pdf_dl.content.startswith(b"%PDF-")
+
+    deliveries_resp = client.get("/api/deliveries", params={"dataset_dir": str(copied_data_dir)})
+    assert deliveries_resp.status_code == 200
+    incoming = deliveries_resp.json()["incoming"]
+    assert len(incoming) > 0
+
+    first_item = incoming[0]
+    recv_resp = client.post(
+        "/api/deliveries/receive",
+        json={
+            "plan_id": edited_id,
+            "product_id": first_item["product_id"],
+            "supplier_id": first_item["supplier_id"],
+            "received_qty": first_item["qty"],
+            "actual_arrival_date": first_item["arrival_date"],
+            "user": "Store Keeper",
+        },
+    )
+    assert recv_resp.status_code == 200
+    assert recv_resp.json()["delivery"]["on_time"] is True
+
+
+def test_api_reject_plan_flow(copied_data_dir: Path, tmp_path: Path) -> None:
+    client = _make_client(copied_data_dir, tmp_path)
+    run_resp = client.post(
+        "/api/run",
+        json={"dataset_dir": str(copied_data_dir), "user": "Dr. Rao"},
+    )
+    assert run_resp.status_code == 200
+    plan_id = run_resp.json()["plan"]["plan_id"]
+
+    rej = client.post(
+        f"/api/plan/{plan_id}/reject",
+        json={"user": "Dr. Sharma", "reason": "Hold for vendor renegotiation"},
+    )
+    assert rej.status_code == 200
+    assert rej.json()["plan"]["status"] == "rejected"
+
+    app_after = client.post(
+        f"/api/plan/{plan_id}/approve",
+        json={"user": "Dr. Sharma", "note": "Should fail"},
+    )
+    assert app_after.status_code == 409
+
+
+def test_api_needs_preview_and_custom_dataset(
+    copied_data_dir: Path,
+    tmp_path: Path,
+) -> None:
+    client = _make_client(copied_data_dir, tmp_path)
+
+    needs_resp = client.post(
+        "/api/needs",
+        json={
+            "dataset_dir": str(copied_data_dir),
+            "need_overrides": [{"product_id": "P01", "net_need": 250, "note": "Preview edit"}],
+        },
+    )
+    assert needs_resp.status_code == 200
+    p01 = next(n for n in needs_resp.json()["needs"] if n["product_id"] == "P01")
+    assert p01["net_need"] == 250
+
+    ds_resp = client.post(
+        "/api/datasets",
+        json={"base_dataset_dir": str(copied_data_dir)},
+    )
+    assert ds_resp.status_code == 200
+    assert Path(ds_resp.json()["dataset_dir"]).is_dir()
+
+
+def test_api_rejects_path_traversal_and_invalid_ids(
+    copied_data_dir: Path,
+    tmp_path: Path,
+) -> None:
+    client = _make_client(copied_data_dir, tmp_path)
+
+    assert client.get("/api/plan/bad!id").status_code == 422
+    assert client.get("/api/config", params={"dataset_dir": "../outside"}).status_code == 422
+    assert client.get("/../../etc/passwd").status_code in {403, 404}
+
+
+def test_api_serves_frontend_and_favicon(
+    copied_data_dir: Path,
+    tmp_path: Path,
+) -> None:
+    client = _make_client(copied_data_dir, tmp_path)
+    root = client.get("/")
+    assert root.status_code == 200
+    assert "text/html" in root.headers["content-type"]
+
+    fav = client.get("/favicon.ico")
+    assert fav.status_code == 204

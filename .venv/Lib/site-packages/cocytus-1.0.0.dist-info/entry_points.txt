@@ -1,3 +1,0 @@
-[console_scripts]
-cocytus = cocytus.cli:main
-cocytus-api = cocytus.api:main
