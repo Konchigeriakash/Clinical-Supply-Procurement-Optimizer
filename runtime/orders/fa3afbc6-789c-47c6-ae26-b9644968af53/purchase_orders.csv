@@ -1,0 +1,27 @@
+"SIMULATED, NOT SENT",PLAN-fa3afbc6,PO_COUNT=6
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,cost_inr,arrival_date
+PO-fa3afbc6-Supplier_004,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_004,RW23,Levothyroxine 88mcg Pack (EndoLife),25,335.75,8393.75,2026-01-03
+PO-fa3afbc6-Supplier_004,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_004,RW19,Allopurinol 100mg Tab,1000,1.60,1600.00,2026-01-06
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW12,Omeprazole 20mg Cap,540,3.09,1743.60,2026-01-05
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW15,Diclofenac 50mg Tab (ATC M01AB),170,41.27,7090.90,2026-01-05
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW16,Simvastatin 10mg Tab,530,3.61,1988.30,2026-01-05
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW17,Cetirizine 10mg Tab (ATC R06),590,2.58,1597.20,2026-01-05
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW24,Aspirin 81mg Strip (Kaggle ATC N02BA),40,48.87,1954.80,2026-01-05
+PO-fa3afbc6-Supplier_060,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_060,RW02,Amoxicillin 500mg Tab,840,3.72,3174.80,2026-01-04
+PO-fa3afbc6-Supplier_060,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_060,RW07,Normal Saline NaCl 0.9% 500ml,145,53.19,7762.55,2026-01-04
+PO-fa3afbc6-Supplier_060,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_060,RW10,Amlodipine 5mg Tab,630,4.26,2733.80,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW03,Cefadroxil 500mg Cap,120,8.14,976.80,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW04,Salbutamol 4mg Tab (ATC R03),130,1.75,227.50,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW05,IV Infusion Set Adult (Onemed),25,27.13,678.25,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW06,Insulin Pen Needle 4mm,50,17.36,868.00,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW08,Ringer Lactate 500ml,10,59.68,596.80,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW09,Metformin 500mg Tab,1660,1.63,2705.80,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW11,Captopril 25mg Tab,190,1.63,309.70,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW13,Ibuprofen 400mg Tab (ATC M01AE),220,2.71,596.20,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW14,Paracetamol 500mg Tab (ATC N02BE),240,1.63,391.20,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW18,Ranitidine 150mg Tab,80,2.20,176.00,2026-01-04
+PO-fa3afbc6-Supplier_127,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_127,RW25,Diazepam 5mg Strip (Kaggle ATC N05B),210,26.50,5615.00,2026-01-04
+PO-fa3afbc6-Supplier_129,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_129,RW01,Dexamethasone 0.5mg Tab,2280,1.55,3609.00,2026-01-05
+PO-fa3afbc6-UNICEF_LTA,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,UNICEF_LTA,RW20,Artesunate 60mg Inj Vial (UNICEF),80,106.25,8650.00,2026-01-05
+PO-fa3afbc6-UNICEF_LTA,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,UNICEF_LTA,RW22,Influenza Vaccine (BioShield),55,393.12,21821.60,2026-01-05
+PO-fa3afbc6-UNICEF_LTA,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,UNICEF_LTA,RW21,Artemether+Lumefantrine 20/120mg (UNICEF),180,42.50,7750.00,2026-01-05

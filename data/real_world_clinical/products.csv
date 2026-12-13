@@ -1,0 +1,26 @@
+product_id,name,priority,unit,safety_stock_qty,safety_stock_days
+RW01,Dexamethasone 0.5mg Tab,critical,tab,496,7
+RW02,Amoxicillin 500mg Tab,critical,tab,322,7
+RW03,Cefadroxil 500mg Cap,critical,capsule,34,7
+RW04,Salbutamol 4mg Tab (ATC R03),critical,tab,51,7
+RW05,IV Infusion Set Adult (Onemed),critical,piece,10,7
+RW06,Insulin Pen Needle 4mm,critical,piece,21,7
+RW07,Normal Saline NaCl 0.9% 500ml,essential,bottle,25,5
+RW08,Ringer Lactate 500ml,essential,bottle,10,5
+RW09,Metformin 500mg Tab,essential,tab,403,5
+RW10,Amlodipine 5mg Tab,essential,tab,119,5
+RW11,Captopril 25mg Tab,essential,tab,72,5
+RW12,Omeprazole 20mg Cap,essential,capsule,110,5
+RW13,Ibuprofen 400mg Tab (ATC M01AE),essential,tab,60,5
+RW14,Paracetamol 500mg Tab (ATC N02BE),essential,tab,123,5
+RW15,Diclofenac 50mg Tab (ATC M01AB),essential,tab,34,5
+RW16,Simvastatin 10mg Tab,routine,tab,83,3
+RW17,Cetirizine 10mg Tab (ATC R06),routine,tab,70,3
+RW18,Ranitidine 150mg Tab,routine,tab,46,3
+RW19,Allopurinol 100mg Tab,routine,tab,112,3
+RW20,Artesunate 60mg Inj Vial (UNICEF),critical,vial,25,7
+RW21,Artemether+Lumefantrine 20/120mg (UNICEF),essential,pack,40,5
+RW22,Influenza Vaccine (BioShield),critical,vial,15,7
+RW23,Levothyroxine 88mcg Pack (EndoLife),essential,pack,10,5
+RW24,Aspirin 81mg Strip (Kaggle ATC N02BA),routine,strip,20,3
+RW25,Diazepam 5mg Strip (Kaggle ATC N05B),routine,strip,25,3

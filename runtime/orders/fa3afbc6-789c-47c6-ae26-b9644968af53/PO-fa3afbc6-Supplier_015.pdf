@@ -1,0 +1,187 @@
+%PDF-1.4
+%“Œ‹ž ReportLab Generated PDF document (opensource)
+1 0 obj
+<<
+/F1 2 0 R /F2 3 0 R
+>>
+endobj
+2 0 obj
+<<
+/BaseFont /Helvetica /Encoding /WinAnsiEncoding /Name /F1 /Subtype /Type1 /Type /Font
+>>
+endobj
+3 0 obj
+<<
+/BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding /Name /F2 /Subtype /Type1 /Type /Font
+>>
+endobj
+4 0 obj
+<<
+/Contents 8 0 R /MediaBox [ 0 0 612 792 ] /Parent 7 0 R /Resources <<
+/Font 1 0 R /ProcSet [ /PDF /Text /ImageB /ImageC /ImageI ]
+>> /Rotate 0 /Trans <<
+
+>> 
+  /Type /Page
+>>
+endobj
+5 0 obj
+<<
+/PageMode /UseNone /Pages 7 0 R /Type /Catalog
+>>
+endobj
+6 0 obj
+<<
+/Author (\(anonymous\)) /CreationDate (D:20261212183620+05'00') /Creator (\(unspecified\)) /Keywords () /ModDate (D:20261212183620+05'00') /Producer (ReportLab PDF Library - \(opensource\)) 
+  /Subject (\(unspecified\)) /Title (\(anonymous\)) /Trapped /False
+>>
+endobj
+7 0 obj
+<<
+/Count 1 /Kids [ 4 0 R ] /Type /Pages
+>>
+endobj
+8 0 obj
+<<
+/Length 3678
+>>
+stream
+1 0 0 1 0 0 cm  BT /F1 12 Tf 14.4 TL ET
+q
+BT /F2 11 Tf 13.2 TL ET
+1 0 0 rg
+BT 1 0 0 1 227.1575 759.6 Tm (*** SIMULATED, NOT SENT ***) Tj T* ET
+BT /F1 8 Tf 9.6 TL ET
+.501961 .501961 .501961 rg
+BT 1 0 0 1 178.628 28.8 Tm (SIMULATED, NOT SENT \227 Cocytus Decision-Support Output \(Page 1\)) Tj T* ET
+Q
+q
+1 0 0 1 78 688 cm
+q
+BT 1 0 0 1 0 26 Tm 43.437 0 Td 22 TL /F2 18 Tf 0 0 0 rg (Purchase Order: PO-fa3afbc6-Supplier_015) Tj T* 75.564 0 Td (\(SIMULATED, NOT SENT\)) Tj T* -119.001 0 Td ET
+Q
+Q
+q
+1 0 0 1 78 674 cm
+Q
+q
+1 0 0 1 78 614 cm
+q
+BT 1 0 0 1 0 50 Tm 12 TL /F2 10 Tf 0 0 0 rg (Plan ID:) Tj /F1 10 Tf ( fa3afbc6-789c-47c6-ae26-b9644968af53) Tj  T* /F2 10 Tf (Supplier:) Tj /F1 10 Tf ( Supplier_015) Tj  T* /F2 10 Tf (Order Date:) Tj /F1 10 Tf ( 2026-01-01) Tj  T* /F2 10 Tf (Expected Arrival:) Tj /F1 10 Tf ( 2026-01-05) Tj  T* /F2 10 Tf (Status:) Tj /F1 10 Tf ( SIMULATED, NOT SENT) Tj T* ET
+Q
+Q
+q
+1 0 0 1 78 600 cm
+Q
+q
+1 0 0 1 25.34 474 cm
+q
+.058824 .462745 .431373 rg
+n 0 126 561.32 -18 re f*
+.945098 .960784 .976471 rg
+n 0 18 561.32 -18 re f*
+1 1 1 rg
+BT /F2 10 Tf 12 TL ET
+BT 1 0 0 1 6 113 Tm (Product ID) Tj T* ET
+BT 1 0 0 1 68.56 113 Tm (Product) Tj T* ET
+BT 1 0 0 1 260.06 113 Tm (Qty) Tj T* ET
+BT 1 0 0 1 288.74 113 Tm (Unit Price) Tj T* ET
+BT 1 0 0 1 347.42 113 Tm (Addl Cost) Tj T* ET
+BT 1 0 0 1 436.64 113 Tm (Total \(INR\)) Tj T* ET
+BT 1 0 0 1 499.19 113 Tm (Arrival Date) Tj T* ET
+0 0 0 rg
+BT /F1 10 Tf 12 TL ET
+BT 1 0 0 1 6 95 Tm (RW12) Tj T* ET
+BT 1 0 0 1 68.56 95 Tm (Omeprazole 20mg Cap) Tj T* ET
+BT 1 0 0 1 260.06 95 Tm (540) Tj T* ET
+BT 1 0 0 1 315.96 95 Tm (3.09) Tj T* ET
+BT 1 0 0 1 399.62 95 Tm (75.00) Tj T* ET
+BT 1 0 0 1 448.27 95 Tm (1,743.60) Tj T* ET
+BT 1 0 0 1 499.19 95 Tm (2026-01-05) Tj T* ET
+BT 1 0 0 1 6 77 Tm (RW15) Tj T* ET
+BT 1 0 0 1 68.56 77 Tm (Diclofenac 50mg Tab \(ATC M01AB\)) Tj T* ET
+BT 1 0 0 1 260.06 77 Tm (170) Tj T* ET
+BT 1 0 0 1 310.4 77 Tm (41.27) Tj T* ET
+BT 1 0 0 1 399.62 77 Tm (75.00) Tj T* ET
+BT 1 0 0 1 448.27 77 Tm (7,090.90) Tj T* ET
+BT 1 0 0 1 499.19 77 Tm (2026-01-05) Tj T* ET
+BT 1 0 0 1 6 59 Tm (RW16) Tj T* ET
+BT 1 0 0 1 68.56 59 Tm (Simvastatin 10mg Tab) Tj T* ET
+BT 1 0 0 1 260.06 59 Tm (530) Tj T* ET
+BT 1 0 0 1 315.96 59 Tm (3.61) Tj T* ET
+BT 1 0 0 1 399.62 59 Tm (75.00) Tj T* ET
+BT 1 0 0 1 448.27 59 Tm (1,988.30) Tj T* ET
+BT 1 0 0 1 499.19 59 Tm (2026-01-05) Tj T* ET
+BT 1 0 0 1 6 41 Tm (RW17) Tj T* ET
+BT 1 0 0 1 68.56 41 Tm (Cetirizine 10mg Tab \(ATC R06\)) Tj T* ET
+BT 1 0 0 1 260.06 41 Tm (590) Tj T* ET
+BT 1 0 0 1 315.96 41 Tm (2.58) Tj T* ET
+BT 1 0 0 1 399.62 41 Tm (75.00) Tj T* ET
+BT 1 0 0 1 448.27 41 Tm (1,597.20) Tj T* ET
+BT 1 0 0 1 499.19 41 Tm (2026-01-05) Tj T* ET
+BT 1 0 0 1 6 23 Tm (RW24) Tj T* ET
+BT 1 0 0 1 68.56 23 Tm (Aspirin 81mg Strip \(Kaggle ATC N02BA\)) Tj T* ET
+BT 1 0 0 1 265.62 23 Tm (40) Tj T* ET
+BT 1 0 0 1 310.4 23 Tm (48.87) Tj T* ET
+BT 1 0 0 1 405.18 23 Tm (0.00) Tj T* ET
+BT 1 0 0 1 448.27 23 Tm (1,954.80) Tj T* ET
+BT 1 0 0 1 499.19 23 Tm (2026-01-05) Tj T* ET
+BT /F2 10 Tf 12 TL ET
+BT 1 0 0 1 6 5 Tm  T* ET
+BT 1 0 0 1 68.56 5 Tm  T* ET
+BT 1 0 0 1 276.74 5 Tm  T* ET
+BT 1 0 0 1 335.42 5 Tm  T* ET
+BT 1 0 0 1 347.42 5 Tm (PO TOTAL \(INR\)) Tj T* ET
+BT 1 0 0 1 442.71 5 Tm (14,374.80) Tj T* ET
+BT 1 0 0 1 499.19 5 Tm  T* ET
+q
+1 J
+1 j
+.501961 .501961 .501961 RG
+.5 w
+n 0 126 m 561.32 126 l S
+n 0 0 m 561.32 0 l S
+n 0 0 m 0 126 l S
+n 561.32 0 m 561.32 126 l S
+n 0 108 m 561.32 108 l S
+n 0 90 m 561.32 90 l S
+n 0 72 m 561.32 72 l S
+n 0 54 m 561.32 54 l S
+n 0 36 m 561.32 36 l S
+n 0 18 m 561.32 18 l S
+n 62.56 0 m 62.56 126 l S
+n 254.06 0 m 254.06 126 l S
+n 282.74 0 m 282.74 126 l S
+n 341.42 0 m 341.42 126 l S
+n 430.64 0 m 430.64 126 l S
+n 493.19 0 m 493.19 126 l S
+Q
+Q
+Q
+ 
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000061 00000 n 
+0000000102 00000 n 
+0000000209 00000 n 
+0000000321 00000 n 
+0000000514 00000 n 
+0000000582 00000 n 
+0000000862 00000 n 
+0000000921 00000 n 
+trailer
+<<
+/ID 
+[<ca0563fcfca31a2addcb6b66e8cbbf3a><ca0563fcfca31a2addcb6b66e8cbbf3a>]
+% ReportLab generated PDF document -- digest (opensource)
+
+/Info 6 0 R
+/Root 5 0 R
+/Size 9
+>>
+startxref
+4650
+%%EOF

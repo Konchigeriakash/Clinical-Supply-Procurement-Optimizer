@@ -1,0 +1,5 @@
+"SIMULATED, NOT SENT",PO-fa3afbc6-Supplier_060,Supplier_060,fa3afbc6-789c-47c6-ae26-b9644968af53
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
+PO-fa3afbc6-Supplier_060,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_060,RW02,Amoxicillin 500mg Tab,840,3.72,50.00,3174.80,2026-01-04,FALSE
+PO-fa3afbc6-Supplier_060,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_060,RW07,Normal Saline NaCl 0.9% 500ml,145,53.19,50.00,7762.55,2026-01-04,TRUE
+PO-fa3afbc6-Supplier_060,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_060,RW10,Amlodipine 5mg Tab,630,4.26,50.00,2733.80,2026-01-04,FALSE

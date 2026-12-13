@@ -1,0 +1,9 @@
+supplier_id,name,eligible,reliability_pct,default_lead_days,location
+Supplier_004,PT Pharmindo Utama (IRPD #004),TRUE,96.5,2,Jakarta
+Supplier_060,Nusantara Medika Dist. (IRPD #060),TRUE,94.5,3,Surabaya
+Supplier_127,Sentra Farma Logistics (IRPD #127),TRUE,95.0,3,Bandung
+Supplier_129,Bina Sehat Wholesale (IRPD #129),TRUE,91.5,4,Semarang
+Supplier_015,Mitra Klinik Supply (IRPD #015),TRUE,88.0,4,Yogyakarta
+Supplier_040,Delta Generik Traders (IRPD #040),TRUE,83.0,5,Solo
+Supplier_006,Artha Medika Brokers (IRPD #006),FALSE,75.0,6,Medan
+UNICEF_LTA,UNICEF Supply Division LTA,TRUE,98.0,4,Copenhagen / Global

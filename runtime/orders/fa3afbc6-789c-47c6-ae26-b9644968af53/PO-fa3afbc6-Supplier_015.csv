@@ -1,0 +1,7 @@
+"SIMULATED, NOT SENT",PO-fa3afbc6-Supplier_015,Supplier_015,fa3afbc6-789c-47c6-ae26-b9644968af53
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW12,Omeprazole 20mg Cap,540,3.09,75.00,1743.60,2026-01-05,FALSE
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW15,Diclofenac 50mg Tab (ATC M01AB),170,41.27,75.00,7090.90,2026-01-05,FALSE
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW16,Simvastatin 10mg Tab,530,3.61,75.00,1988.30,2026-01-05,FALSE
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW17,Cetirizine 10mg Tab (ATC R06),590,2.58,75.00,1597.20,2026-01-05,FALSE
+PO-fa3afbc6-Supplier_015,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_015,RW24,Aspirin 81mg Strip (Kaggle ATC N02BA),40,48.87,0.00,1954.80,2026-01-05,FALSE

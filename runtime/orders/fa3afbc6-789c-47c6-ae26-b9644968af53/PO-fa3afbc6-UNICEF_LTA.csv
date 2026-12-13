@@ -1,0 +1,5 @@
+"SIMULATED, NOT SENT",PO-fa3afbc6-UNICEF_LTA,UNICEF_LTA,fa3afbc6-789c-47c6-ae26-b9644968af53
+po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
+PO-fa3afbc6-UNICEF_LTA,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,UNICEF_LTA,RW20,Artesunate 60mg Inj Vial (UNICEF),80,106.25,150.00,8650.00,2026-01-05,FALSE
+PO-fa3afbc6-UNICEF_LTA,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,UNICEF_LTA,RW22,Influenza Vaccine (BioShield),55,393.12,200.00,21821.60,2026-01-05,FALSE
+PO-fa3afbc6-UNICEF_LTA,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,UNICEF_LTA,RW21,Artemether+Lumefantrine 20/120mg (UNICEF),180,42.50,100.00,7750.00,2026-01-05,FALSE
