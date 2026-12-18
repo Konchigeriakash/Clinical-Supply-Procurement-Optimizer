@@ -84,7 +84,7 @@ ruff check src tests
 pytest -v
 ```
 
-GitHub Actions runs lint and pytest across Python 3.11, 3.12 and 3.13. Tests cover API behavior, input validation, forecasting, sourcing, optimization, risk checks and the plan/approval/order lifecycle.
+GitHub Actions runs lint and pytest across Python 3.11, 3.12 and 3.13. The [recorded CI run](https://github.com/Konchigeriakash/Cocytus/actions/runs/50382834615) passed all three jobs, with 40 tests passing on Python 3.12. Tests cover API behavior, input validation, forecasting, sourcing, optimization, risk checks and the plan/approval/order lifecycle.
 
 ## Repository layout
 
