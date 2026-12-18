@@ -1,4 +1,0 @@
-"SIMULATED, NOT SENT",PO-fa3afbc6-Supplier_004,Supplier_004,fa3afbc6-789c-47c6-ae26-b9644968af53
-po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
-PO-fa3afbc6-Supplier_004,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_004,RW23,Levothyroxine 88mcg Pack (EndoLife),25,335.75,0.00,8393.75,2026-01-03,FALSE
-PO-fa3afbc6-Supplier_004,"SIMULATED, NOT SENT",fa3afbc6-789c-47c6-ae26-b9644968af53,Supplier_004,RW19,Allopurinol 100mg Tab,1000,1.60,0.00,1600.00,2026-01-06,TRUE

@@ -1,9 +1,0 @@
-"SIMULATED, NOT SENT",PO-c52dcae2-MediSource,MediSource,c52dcae2-cc5d-4660-9a31-f173f5ea9fd5
-po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
-PO-c52dcae2-MediSource,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,MediSource,P17,Adrenaline 1ml Ampoule,160,52.00,0.00,8320.00,2026-12-03,FALSE
-PO-c52dcae2-MediSource,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,MediSource,P01,Dolo 650 (strip of 15),600,20.00,0.00,12000.00,2026-12-05,FALSE
-PO-c52dcae2-MediSource,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,MediSource,P05,Surgical Gloves (box),120,140.00,100.00,16900.00,2026-12-03,FALSE
-PO-c52dcae2-MediSource,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,MediSource,P15,Ringer Lactate 500ml,410,32.00,0.00,13120.00,2026-12-04,FALSE
-PO-c52dcae2-MediSource,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,MediSource,P11,Sterile Bandage Roll,310,15.00,0.00,4650.00,2026-12-04,FALSE
-PO-c52dcae2-MediSource,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,MediSource,P19,Chlorhexidine 500ml,180,20.00,0.00,3600.00,2026-12-03,FALSE
-PO-c52dcae2-MediSource,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,MediSource,P20,Sterile Gauze Swab (pack),95,14.00,0.00,1330.00,2026-12-03,TRUE

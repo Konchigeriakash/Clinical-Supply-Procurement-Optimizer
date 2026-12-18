@@ -31,3 +31,7 @@ Thumbs.db
 .idea/
 
 data/IRPD Indonesian Retail Pharmacy Sales and Stock Transaction Dataset (2023-2025)/
+
+# Generated local plans, databases, purchase orders and audit logs
+/runtime/
+/logs/

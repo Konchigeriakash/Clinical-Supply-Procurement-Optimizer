@@ -1,4 +1,0 @@
-"SIMULATED, NOT SENT",PO-ffe1cdf4-MediSource,MediSource,ffe1cdf4-43af-4f94-b500-07dd365c4dab
-po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
-PO-ffe1cdf4-MediSource,"SIMULATED, NOT SENT",ffe1cdf4-43af-4f94-b500-07dd365c4dab,MediSource,P13,Disposable Syringe 5ml,1500,6.20,0.00,9300.00,2026-12-04,FALSE
-PO-ffe1cdf4-MediSource,"SIMULATED, NOT SENT",ffe1cdf4-43af-4f94-b500-07dd365c4dab,MediSource,P17,Adrenaline 1ml Ampoule,160,52.00,0.00,8320.00,2026-12-03,FALSE

@@ -1,5 +1,0 @@
-"SIMULATED, NOT SENT",PO-c52dcae2-HealthLine,HealthLine,c52dcae2-cc5d-4660-9a31-f173f5ea9fd5
-po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
-PO-c52dcae2-HealthLine,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,HealthLine,P04,Insulin Glargine Vial,180,335.00,250.00,60550.00,2026-12-03,FALSE
-PO-c52dcae2-HealthLine,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,HealthLine,P01,Dolo 650 (strip of 15),400,17.00,0.00,6800.00,2026-12-04,FALSE
-PO-c52dcae2-HealthLine,"SIMULATED, NOT SENT",c52dcae2-cc5d-4660-9a31-f173f5ea9fd5,HealthLine,P12,Ibuprofen 400 (strip),200,11.20,0.00,2240.00,2026-12-03,FALSE

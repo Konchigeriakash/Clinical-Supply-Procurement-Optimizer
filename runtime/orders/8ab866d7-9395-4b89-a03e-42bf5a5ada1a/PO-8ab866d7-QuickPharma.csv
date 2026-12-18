@@ -1,3 +1,0 @@
-"SIMULATED, NOT SENT",PO-8ab866d7-QuickPharma,QuickPharma,8ab866d7-9395-4b89-a03e-42bf5a5ada1a
-po_number,simulation_status,plan_id,supplier_id,product_id,product_name,qty,unit_price_inr,additional_cost_inr,cost_inr,arrival_date,is_late_approved
-PO-8ab866d7-QuickPharma,"SIMULATED, NOT SENT",8ab866d7-9395-4b89-a03e-42bf5a5ada1a,QuickPharma,P09,Azithromycin 500 (strip),334,46.00,100.00,15464.00,2026-12-03,FALSE
