@@ -2,12 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
 
-from cocytus import services
 from cocytus.budget import BudgetAgent, engine
 from cocytus.db import get_monthly_committed, init_db, query_incoming_po_stock
 from cocytus.llm import LLMResponse
@@ -31,24 +29,13 @@ def _paths(tmp_path):
     }
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Cross-plan budget check and commit are separate writes")
-def test_concurrent_plans_cannot_overcommit(copied_data_dir, tmp_path, monkeypatch):
+def test_concurrent_plans_cannot_overcommit(copied_data_dir, tmp_path):
     paths = _paths(tmp_path)
     init_db(paths["db_path"])
     first = build_and_save_plan(data_dir=copied_data_dir, **paths)
     second = build_and_save_plan(data_dir=copied_data_dir, **paths)
     cap = first.budget_plan.allocated_budget_inr
     assert first.budget_plan.total_spent_inr + second.budget_plan.total_spent_inr > cap
-    original = services.get_monthly_committed
-    barrier = Barrier(2)
-
-    def synchronize_reads(*args, **kwargs):
-        result = original(*args, **kwargs)
-        barrier.wait(timeout=15)
-        return result
-
-    monkeypatch.setattr(services, "get_monthly_committed", synchronize_reads)
-
     def approve(plan):
         try:
             approve_plan(plan.plan_id, user="Reviewer", orders_dir=tmp_path / "orders", **paths)
@@ -140,3 +127,12 @@ def test_canonical_solver_golden_output(canonical_dataset, tmp_path):
     assert plan.optimization.critical_fulfilled_pct == 100.0
     assert round(plan.optimization.essential_fulfilled_pct, 1) == 54.1
     assert next(line for line in plan.line_items if line.product_id == "P06").funded_qty == 0
+
+
+def test_scenario_budget_cannot_raise_stored_monthly_cap(copied_data_dir, tmp_path):
+    paths = _paths(tmp_path)
+    high = build_and_save_plan(data_dir=copied_data_dir, budget_inr=1000000, **paths)
+    assert high.budget_plan.total_spent_inr > 180000
+    with pytest.raises(ValueError, match="monthly budget policy"):
+        approve_plan(high.plan_id, user="Reviewer", orders_dir=tmp_path / "orders", **paths)
+    assert get_monthly_committed(str(copied_data_dir), high.procurement_month, db_path=paths["db_path"]) == 0

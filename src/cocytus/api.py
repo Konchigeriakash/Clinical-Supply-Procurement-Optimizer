@@ -30,6 +30,7 @@ from cocytus.coordinator.store import DEFAULT_PLANS_DIR, list_plans, load_plan
 from cocytus.db import (
     fetch_order_by_po,
     get_monthly_committed,
+    get_monthly_policy,
     init_db,
     query_all_orders,
     query_audit,
@@ -369,6 +370,9 @@ def create_app(
         csv_committed = mb.committed_budget_inr if mb else 0.0
         db_committed = get_monthly_committed(str(resolved), active_month, db_path=_active_db())
         allocated = mb.allocated_budget_inr if mb else ds.config.monthly_budget_inr
+        policy = get_monthly_policy(str(resolved), active_month, db_path=_active_db())
+        if policy:
+            allocated, csv_committed = policy
         committed = round(csv_committed + db_committed, 2)
         return {
             "dataset_dir": str(resolved),
@@ -397,6 +401,9 @@ def create_app(
         allocated = mb.allocated_budget_inr if mb else ds.config.monthly_budget_inr
         csv_committed = mb.committed_budget_inr if mb else 0.0
         db_committed = get_monthly_committed(str(resolved), active_month, db_path=_active_db())
+        policy = get_monthly_policy(str(resolved), active_month, db_path=_active_db())
+        if policy:
+            allocated, csv_committed = policy
         committed = round(csv_committed + db_committed, 2)
         summary["procurement_month"] = active_month
         summary["allocated_budget_inr"] = allocated

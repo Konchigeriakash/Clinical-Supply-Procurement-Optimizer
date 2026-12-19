@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 
 if TYPE_CHECKING:
     from cocytus.coordinator.plan import SupplyPlan
+    from cocytus.orders import GeneratedOrderBatch
 
 DEFAULT_DB_PATH = Path("runtime") / "cocytus.db"
 
@@ -60,6 +61,14 @@ _SCHEMA_SQL = (
     """,
     """
     CREATE INDEX IF NOT EXISTS idx_orders_plan ON orders(plan_id, po_number);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS monthly_budget_policy (
+        dataset_dir TEXT NOT NULL, month TEXT NOT NULL,
+        cap_cents INTEGER NOT NULL CHECK (cap_cents >= 0),
+        external_committed_cents INTEGER NOT NULL CHECK (external_committed_cents >= 0),
+        PRIMARY KEY (dataset_dir, month)
+    );
     """,
     """
     CREATE TABLE IF NOT EXISTS monthly_ledger (
@@ -617,96 +626,83 @@ def get_monthly_committed(
     return round(float(row["total_committed"] or 0.0), 2) if row else 0.0
 
 
-def record_plan_commitment(
-    *,
-    plan_id: str,
-    dataset_dir: str,
-    month: str,
-    allocated_inr: float,
-    spent_inr: float,
-    incoming_items: list[tuple[str, str, str, str, int, str]],
-    committed_at: str,
-    db_path: str | Path | None = None,
-) -> bool:
-    """Idempotently record committed budget and incoming PO stock for an approved plan.
-
-    Returns True if newly recorded, False if already committed for this plan_id.
-    """
-    norm_dir = str(Path(dataset_dir).resolve())
+def get_monthly_policy(dataset_dir: str, month: str, db_path: str | Path | None = None) -> tuple[float, float] | None:
     with _connect(db_path) as conn:
-        existing = conn.execute(
-            "SELECT 1 FROM committed_plans WHERE plan_id = ?",
-            (plan_id,),
-        ).fetchone()
-        if existing is not None:
-            return False
-        conn.execute(
-            """
-            INSERT INTO committed_plans (plan_id, dataset_dir, month, spent_inr, committed_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (plan_id, norm_dir, month, float(spent_inr), committed_at),
-        )
-        total_row = conn.execute(
-            "SELECT COALESCE(SUM(spent_inr), 0.0) AS s FROM committed_plans WHERE dataset_dir = ? AND month = ?",
-            (norm_dir, month),
-        ).fetchone()
-        total_committed = round(float(total_row["s"] or 0.0), 2) if total_row else float(spent_inr)
-        conn.execute(
-            """
-            INSERT INTO monthly_ledger (dataset_dir, month, allocated_budget_inr, committed_budget_inr, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(dataset_dir, month) DO UPDATE SET
-                allocated_budget_inr = excluded.allocated_budget_inr,
-                committed_budget_inr = excluded.committed_budget_inr,
-                updated_at = excluded.updated_at
-            """,
-            (norm_dir, month, float(allocated_inr), total_committed, committed_at),
-        )
-        if incoming_items:
-            normalized_items = [
-                (p_id, po_num, norm_dir, prod_id, sup_id, qty, arr_date)
-                for p_id, po_num, prod_id, sup_id, qty, arr_date in incoming_items
-            ]
-            conn.executemany(
-                """
-                INSERT OR IGNORE INTO incoming_po_stock
-                    (plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                normalized_items,
-            )
-    return True
+        policy = conn.execute("SELECT cap_cents, external_committed_cents FROM monthly_budget_policy WHERE dataset_dir = ? AND month = ?", (str(Path(dataset_dir).resolve()), month)).fetchone()
+    return (policy["cap_cents"] / 100, policy["external_committed_cents"] / 100) if policy else None
 
 
-def rollback_plan_commitment(
-    plan_id: str,
+def reserve_approved_plan(
+    plan: SupplyPlan,
+    batch: GeneratedOrderBatch,
+    *,
+    policy_cap_inr: float,
+    external_committed_inr: float,
     db_path: str | Path | None = None,
 ) -> None:
-    """Remove committed budget and incoming stock records for plan_id (on rollback)."""
+    """Commit status, budget, order index and outstanding stock under one SQLite write lock."""
+    norm_dir = str(Path(plan.dataset_dir).resolve())
+    month = plan.procurement_month
+    now = plan.approved_at.isoformat()
+    spend_cents = round(plan.budget_plan.total_spent_inr * 100)
     with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT dataset_dir, month FROM committed_plans WHERE plan_id = ?",
-            (plan_id,),
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute(
+            "SELECT version, status FROM plans WHERE plan_id = ? ORDER BY version DESC LIMIT 1",
+            (plan.plan_id,),
         ).fetchone()
-        conn.execute("DELETE FROM committed_plans WHERE plan_id = ?", (plan_id,))
-        conn.execute("DELETE FROM incoming_po_stock WHERE plan_id = ?", (plan_id,))
-        if row is not None:
-            norm_dir = str(row["dataset_dir"])
-            month = str(row["month"])
-            total_row = conn.execute(
-                "SELECT COALESCE(SUM(spent_inr), 0.0) AS s FROM committed_plans WHERE dataset_dir = ? AND month = ?",
-                (norm_dir, month),
-            ).fetchone()
-            total_committed = round(float(total_row["s"] or 0.0), 2) if total_row else 0.0
+        if current is None or current["version"] != plan.version or current["status"] not in ("pending_approval", "edited"):
+            raise ValueError("Plan is no longer eligible for approval")
+        conn.execute(
+            """INSERT OR IGNORE INTO monthly_budget_policy
+               (dataset_dir, month, cap_cents, external_committed_cents) VALUES (?, ?, ?, ?)""",
+            (norm_dir, month, round(policy_cap_inr * 100), round(external_committed_inr * 100)),
+        )
+        policy = conn.execute(
+            "SELECT * FROM monthly_budget_policy WHERE dataset_dir = ? AND month = ?", (norm_dir, month)
+        ).fetchone()
+        committed_cents = int(conn.execute(
+            """SELECT COALESCE(SUM(ROUND(spent_inr * 100)), 0)
+               FROM committed_plans WHERE dataset_dir = ? AND month = ?""",
+            (norm_dir, month),
+        ).fetchone()[0])
+        if committed_cents + int(policy["external_committed_cents"]) + spend_cents > int(policy["cap_cents"]):
+            raise ValueError("Plan spend exceeds remaining monthly budget policy")
+        conn.execute(
+            "INSERT INTO committed_plans (plan_id, dataset_dir, month, spent_inr, committed_at) VALUES (?, ?, ?, ?, ?)",
+            (plan.plan_id, norm_dir, month, spend_cents / 100, now),
+        )
+        conn.execute(
+            """INSERT INTO monthly_ledger VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(dataset_dir, month) DO UPDATE SET allocated_budget_inr=excluded.allocated_budget_inr,
+               committed_budget_inr=excluded.committed_budget_inr, updated_at=excluded.updated_at""",
+            (norm_dir, month, int(policy["cap_cents"]) / 100, (committed_cents + spend_cents) / 100, now),
+        )
+        for po in batch.purchase_orders:
             conn.execute(
-                """
-                UPDATE monthly_ledger
-                SET committed_budget_inr = ?
-                WHERE dataset_dir = ? AND month = ?
-                """,
-                (total_committed, norm_dir, month),
+                """INSERT INTO orders (plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (po.plan_id, po.po_number, po.supplier_id, po.total_inr, po.csv_path, po.pdf_path, now),
             )
+            conn.executemany(
+                """INSERT INTO incoming_po_stock
+                   (plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [(po.plan_id, po.po_number, norm_dir, line.product_id, po.supplier_id, line.qty,
+                  line.arrival_date.isoformat()) for line in po.lines],
+            )
+        conn.execute(
+            "UPDATE plans SET status = 'approved', plan_json = ? WHERE plan_id = ? AND version = ?",
+            (plan.model_dump_json(), plan.plan_id, plan.version),
+        )
+        conn.execute(
+            "INSERT INTO audit (ts, event, plan_id, actor, payload_json) VALUES (?, ?, ?, ?, ?)",
+            (now, "approve", plan.plan_id, plan.approved_by or "system",
+             json.dumps({"action": "approve", "plan_id": plan.plan_id, "user": plan.approved_by,
+                         "details": {"version": plan.version, "total_spent_inr": spend_cents / 100,
+                                     "procurement_month": month}})),
+        )
 
 
 def query_incoming_po_stock(

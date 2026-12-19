@@ -67,7 +67,7 @@ def test_api_run_override_approve_orders_and_receive(
         f"/api/plan/{plan_id}/override",
         json={
             "user": "Dr. Rao",
-            "edits": [{"kind": "budget_change", "budget_inr": 195000.0}],
+            "edits": [{"kind": "budget_change", "budget_inr": 175000.0}],
         },
     )
     assert override_resp.status_code == 200
