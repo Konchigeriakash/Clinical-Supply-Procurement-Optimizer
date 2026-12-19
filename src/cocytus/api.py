@@ -29,6 +29,7 @@ from cocytus.audit import DEFAULT_AUDIT_LOG_PATH
 from cocytus.coordinator.plan import SupplyPlan
 from cocytus.coordinator.store import DEFAULT_PLANS_DIR, list_plans, load_plan
 from cocytus.db import (
+    database_ready,
     get_monthly_committed,
     get_monthly_policy,
     init_db,
@@ -372,6 +373,8 @@ def create_app(
 
     @app.get("/api/health")
     def api_health() -> dict[str, Any]:
+        if not database_ready(_active_db()):
+            raise HTTPException(status_code=503, detail="Database not ready")
         return {
             "status": "ok",
             "version": __version__,

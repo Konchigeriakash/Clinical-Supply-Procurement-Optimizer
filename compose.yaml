@@ -1,0 +1,16 @@
+# Local-only demo. Host publishing is restricted to IPv4 loopback.
+services:
+  cocytus:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - cocytus-runtime:/app/runtime
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  cocytus-runtime:

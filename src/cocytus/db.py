@@ -198,6 +198,15 @@ def _read_only(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection
         conn.close()
 
 
+def database_ready(db_path: str | Path | None = None) -> bool:
+    try:
+        with _read_only(db_path) as conn:
+            conn.execute("SELECT 1 FROM plans LIMIT 1").fetchone()
+        return True
+    except (OSError, sqlite3.Error):
+        return False
+
+
 def init_db(db_path: str | Path | None = None) -> Path:
     """Create database file and all required tables if they do not exist."""
     resolved = resolve_db_path(db_path)

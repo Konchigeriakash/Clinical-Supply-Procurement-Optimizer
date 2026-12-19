@@ -22,12 +22,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: requirements.lock
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -r requirements.lock
+          pip install --no-build-isolation --no-deps -e .
+          pip check
 
       - name: Run Ruff lint checks
         run: ruff check src tests
@@ -41,9 +43,36 @@ jobs:
           python -m cocytus.backtest --data-dir data
           python -m cocytus.backtest --data-dir data/real_world_clinical
 
+      - name: Verify optional ingestion imports
+        if: matrix.python-version == '3.11'
+        run: |
+          pip install -c requirements.lock -e '.[ingestion]'
+          python -c 'import openpyxl, pdfplumber'
+          pip freeze --exclude-editable
+
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-results-py${{ matrix.python-version }}
           path: test-results/junit.xml
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start local demo
+        run: docker compose up --build --wait --wait-timeout 120
+      - name: Verify local API
+        run: |
+          curl -fsS http://127.0.0.1:8000/api/health
+          curl -fsS http://127.0.0.1:8000/api/config
+          curl -fsS -H 'Content-Type: application/json' -d '{"dataset_dir":"data","user":"CI fixture"}' http://127.0.0.1:8000/api/run > /tmp/cocytus-plan.json
+          python -c 'import json; p=json.load(open("/tmp/cocytus-plan.json")); assert p'
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
+      - name: Remove isolated demo
+        if: always()
+        run: docker compose down --volumes
