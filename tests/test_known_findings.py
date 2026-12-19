@@ -82,7 +82,6 @@ def test_received_delivery_enters_on_hand_stock(copied_data_dir, tmp_path):
     assert sum(b.qty for b in after.batches_for(pid)) == sum(b.qty for b in before.batches_for(pid)) + int(row["qty"])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A failed priority stage can be followed by cost solve labeled optimal")
 def test_incomplete_solver_is_not_optimal(canonical_dataset, tmp_path, monkeypatch):
     audit = tmp_path / "audit.jsonl"
     needs = NeedAgent(canonical_dataset, audit_log_path=audit).run_all()
@@ -100,6 +99,9 @@ def test_incomplete_solver_is_not_optimal(canonical_dataset, tmp_path, monkeypat
     monkeypatch.setattr(engine, "milp", fail_first)
     plan = BudgetAgent(canonical_dataset, audit_log_path=audit).run(needs, sourcing)
     assert "optimal" not in plan.optimization.solver_status_note.lower()
+    assert plan.optimization.solver_status == "failed"
+    assert len(plan.optimization.stage_results) == 1
+    assert calls == 1
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="Need verifier accepts LLM-invented manual override")
@@ -125,6 +127,8 @@ def test_canonical_solver_golden_output(canonical_dataset, tmp_path):
     needs = NeedAgent(canonical_dataset, audit_log_path=audit).run_all()
     sourcing = SourcingAgent(canonical_dataset, audit_log_path=audit).run_all(needs)
     plan = BudgetAgent(canonical_dataset, audit_log_path=audit).run(needs, sourcing)
+    assert plan.optimization.solver_status == "optimal"
+    assert plan.optimization.stages_solved == 5
     assert plan.total_spent_inr == 179988.0
     assert plan.remaining_budget_inr == 12.0
     assert plan.optimization.critical_fulfilled_pct == 100.0

@@ -80,11 +80,24 @@ class UnmetNeedEntry(BaseModel):
     reason: str
 
 
+SolverStatus = Literal["optimal", "feasible-with-gap", "infeasible", "failed"]
+
+
+class SolverStageResult(BaseModel):
+    stage: str
+    status: SolverStatus
+    message: str = ""
+    objective: float | None = None
+    mip_gap: float | None = None
+
+
 class OptimizationSummary(BaseModel):
     """Metadata describing the lexicographic MILP solver execution."""
 
     solver: str = "scipy.optimize.milp (HiGHS)"
     stages_solved: int = 0
+    solver_status: SolverStatus = "failed"
+    stage_results: list[SolverStageResult] = Field(default_factory=list)
     critical_fulfilled_pct: float = 100.0
     essential_fulfilled_pct: float = 100.0
     routine_fulfilled_pct: float = 100.0
