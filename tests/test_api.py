@@ -297,3 +297,27 @@ def test_copilot_opt_in_and_human_approval(monkeypatch, copied_data_dir, tmp_pat
         assert client.get(f"/api/plan/{job['plan_id']}").json()["plan"]["status"] == "pending_approval"
         assert "copilot_proposal" in (tmp_path / "audit.jsonl").read_text()
         assert "copilot_explanation" in (tmp_path / "audit.jsonl").read_text()
+
+def test_cache_invalidates_changed_dataset(client, copied_data_dir):
+    payload = {"dataset_dir": str(copied_data_dir)}
+    first = wait_for_job(client, client.post("/api/run", json=payload))
+    # A trailing newline changes content without changing parsed business data.
+    csv_path = copied_data_dir / "products.csv"
+    with csv_path.open("ab") as handle:
+        handle.write(b"\n")
+    second = wait_for_job(client, client.post("/api/run", json=payload))
+    assert not second["cache_hit"]
+    assert first["plan_id"] != second["plan_id"]
+
+def test_cache_distinguishes_policy_budget_from_explicit_cap(client, copied_data_dir, tmp_path):
+    from cocytus.db import ensure_monthly_policy
+    from cocytus.loader import load_dataset
+
+    config = load_dataset(copied_data_dir).config
+    ensure_monthly_policy(str(copied_data_dir), config.procurement_month, 130000, 0,
+                          db_path=tmp_path / "cocytus.db")
+    payload = {"dataset_dir": str(copied_data_dir)}
+    implicit = wait_for_job(client, client.post("/api/run", json=payload))
+    explicit = wait_for_job(client, client.post("/api/run", json={**payload, "budget_inr": config.monthly_budget_inr}))
+    assert not explicit["cache_hit"]
+    assert implicit["plan_id"] != explicit["plan_id"]

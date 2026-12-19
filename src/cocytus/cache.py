@@ -20,9 +20,16 @@ def cache_key(payload: dict, db_path: Path) -> str:
     for path in sorted(root.rglob("*.py")):
         digest.update(str(path.relative_to(root)).encode())
         digest.update(path.read_bytes())
+    month_budget = dataset.budget_for_month(dataset.config.procurement_month)
+    budget = payload.get("budget_inr")
+    effective_budget = budget if budget is not None else (
+        month_budget.allocated_budget_inr if month_budget else dataset.config.monthly_budget_inr
+    )
+    config = dataset.config.model_dump(mode="json")
+    config["monthly_budget_inr"] = effective_budget
     material = {
         "code": digest.hexdigest(), "dataset_hash": payload["dataset_hash"],
-        "dataset_dir": payload["dataset_dir"], "config": dataset.config.model_dump(mode="json"),
+        "dataset_dir": payload["dataset_dir"], "config": config,
         "committed": committed,
         "monthly_budgets": [row.model_dump(mode="json") for row in dataset.monthly_budgets],
         "batches": sorted(row.model_dump_json() for row in dataset.batches),

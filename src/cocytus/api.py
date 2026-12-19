@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cocytus import __version__
-from cocytus.audit import DEFAULT_AUDIT_LOG_PATH, run_audit_context
+from cocytus.audit import DEFAULT_AUDIT_LOG_PATH, run_audit_context, write_service_audit_entry
 from cocytus.cache import cache_key, cached_plan
 from cocytus.coordinator.plan import SupplyPlan
 from cocytus.coordinator.store import DEFAULT_PLANS_DIR, list_plans, load_plan
@@ -677,6 +677,9 @@ def create_app(
             payload["dataset_hash"] = compute_dataset_hash(resolved)
             payload["copilot_text"] = req.text
             job = enqueue_job(_active_db(), payload)
+            with run_audit_context(job["job_id"], _active_db()):
+                write_service_audit_entry(action="copilot_job_queued", user=req.user, plan_id=None,
+                                          details={"proposal_run_id": proposal_id}, log_path=audit_path, db_path=_active_db())
         except (ValueError, OSError, DataValidationError) as exc:
             raise HTTPException(422, str(exc)) from exc
         worker.wake.set()
