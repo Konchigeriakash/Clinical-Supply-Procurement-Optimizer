@@ -1,11 +1,11 @@
 # Cocytus — Technical Architecture
 
-Details of the five-stage MILP, plan lifecycle, human approval, and risk rules. See the [project overview](../README.md) for installation and the [agent walkthrough](../walkthrough/) for implementation details.
+Details of the five-stage MILP, plan lifecycle, human approval, and risk rules. See the [project overview](../README.md) for installation and the [module walkthrough](../walkthrough/) for implementation details.
 
 ## Animated System Architecture
 
 <p align="center">
-  <img src="../assets/workflow-animated.svg" alt="Animated 5-Agent and 3-Step Workflow" width="100%" />
+  <img src="../assets/workflow-animated.svg" alt="Animated five-module and three-step workflow" width="100%" />
 </p>
 
 ---
@@ -69,13 +69,31 @@ flowchart TD
 
 ---
 
+## Persistent solve jobs and scenario cache
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: POST /api/run returns 202
+    queued --> running: SQLite worker claims job
+    running --> done: Verified plan or valid cache hit
+    running --> timed_out: Solve deadline exceeded
+    running --> failed: Solver error or worker restart
+    done --> [*]
+    timed_out --> [*]
+    failed --> [*]
+```
+
+The SQLite worker atomically claims jobs and stores the verified pending plan with the completed job. A unique idempotency key binds submissions to their payload. Scenario comparison queues independent budget caps. Cache keys hash the dataset, effective budget and normalized settings, source code and runtime stock/reservations. Only pending plans are reusable.
+
+The opt-in copilot submits validated budget/month proposals to the same worker. It receives no raw dataset text. Explanations are stored separately from canonical results, and the existing explicit human approval endpoint controls commitment. See [copilot design](COPILOT_DESIGN.md).
+
 ## Plan Lifecycle & Safety State Machine
 
 Editing a plan atomically marks the previous version `superseded` so stale versions can never be double-approved alongside newer edits:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending_approval: "Build Plan (POST /api/run)"
+    [*] --> pending_approval: "Verified async job completes"
     pending_approval --> edited: "Apply Edit -> New Version (Parent -> superseded)"
     edited --> edited: "Further Edits -> New Version (Parent -> superseded)"
     pending_approval --> superseded: "Superseded by Edited v(N+1)"

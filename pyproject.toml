@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cocytus"
 version = "1.0.0"
-description = "Cocytus — Multi-Agent Clinical Supply Procurement Optimization System with MILP optimization and Human-in-the-Loop approval."
+description = "Cocytus — deterministic clinical procurement optimization, async scenario jobs and human approval."
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

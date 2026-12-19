@@ -1,14 +1,14 @@
-# Cocytus — Agent Walkthrough Guide
+# Cocytus — Module Walkthrough Guide
 
-**Cocytus** splits procurement planning into **5 deterministic agents** under `src/cocytus/`. Python computes every quantity, cost, and risk flag; optional LLMs only paraphrase verified outputs.
+**Cocytus** splits procurement planning into **five deterministic modules** under `src/cocytus/`. Python computes every quantity, cost, and risk flag; the optional copilot proposes validated budget/month settings and explains verified outputs. Human approval remains required.
 
-| Order | Agent | Core Question | Walkthrough |
+| Order | Module | Core Question | Walkthrough |
 | :---: | :--- | :--- | :--- |
-| **1** | **Need Agent** | *How much of each item do we need, and by when?* | [01_need_agent.md](01_need_agent.md) |
-| **2** | **Sourcing Agent** | *Which vendors qualify, and what options exist?* | [02_sourcing_agent.md](02_sourcing_agent.md) |
-| **3** | **Budget Agent** | *What is the optimal allocation within budget?* | [03_budget_agent.md](03_budget_agent.md) |
-| **4** | **Risk Agent** | *What could go wrong with this plan?* | [04_risk_agent.md](04_risk_agent.md) |
-| **5** | **Coordinator Agent** | *How do all results unify and verify?* | [05_coordinator_agent.md](05_coordinator_agent.md) |
+| **1** | **Need forecasting** | *How much of each item do we need, and by when?* | [01_need_agent.md](01_need_agent.md) |
+| **2** | **Supplier sourcing** | *Which vendors qualify, and what options exist?* | [02_sourcing_agent.md](02_sourcing_agent.md) |
+| **3** | **Budget optimization** | *What is the optimal allocation within budget?* | [03_budget_agent.md](03_budget_agent.md) |
+| **4** | **Risk review** | *What could go wrong with this plan?* | [04_risk_agent.md](04_risk_agent.md) |
+| **5** | **Coordination** | *How do all results unify and verify?* | [05_coordinator_agent.md](05_coordinator_agent.md) |
 
 ---
 

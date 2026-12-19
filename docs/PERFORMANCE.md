@@ -32,3 +32,5 @@ See [FORECAST_BACKTEST.md](FORECAST_BACKTEST.md) for the measured forecast quali
 ## Content-addressed cache experiment
 
 [GitHub Actions Python 3.11 run](https://github.com/Konchigeriakash/Cocytus/actions/runs/50465889222/job/155715837141): six cold/warm pairs on the bundled dataset using FastAPI TestClient and a temporary SQLite database, measured from POST to completed polling. Cold median **329.64 ms**, warm median **56.115 ms** (5.87x faster). Cold samples (ms): 315.21, 437.62, 323.99, 304.99, 360.77, 335.29. Warm samples: 63.61, 58.39, 55.49, 56.06, 55.84, 56.17. Run `python scripts/benchmark_cache.py`. This includes polling and local process overhead; it is a small CI benchmark, not a production load test.
+
+A [repeat on the final upgrade](https://github.com/Konchigeriakash/Cocytus/actions/runs/50466380571/job/155717364515) measured cold median **213.645 ms** and warm median **29.705 ms** (7.19×). Cold samples (ms): 192.27, 267.79, 212.96, 192.87, 228.45, 214.33. Warm samples (ms): 27.49, 65.94, 30.38, 34.44, 28.48, 29.03. The different absolute times illustrate CI runner variability.

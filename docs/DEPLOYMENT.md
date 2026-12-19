@@ -27,7 +27,11 @@ python -m pip install -c requirements.lock -r requirements-ingestion.lock
 python -m pip install --no-deps --no-build-isolation -e ".[ingestion]"
 ```
 
-The optional live LLM SDK requires separate credentials and is outside the offline locked demo. Do not expose the local API publicly: there is deliberately no account authentication. No cloud deployment or live demo URL is provided.
+The optional copilot defaults to disabled. For a manual server, set `COCYTUS_COPILOT_ENABLED=1` before starting it. Without an API key it uses a deterministic mock. To try the mock in Docker, stop the default container and run `docker compose run --rm --service-ports -e COCYTUS_COPILOT_ENABLED=1 cocytus`. The optional live LLM SDK requires separate credentials and manual installation of `.[llm]` in the Python environment. The offline demo has no API-key dependency. Do not expose the local API publicly: there is deliberately no account authentication. No cloud deployment or live demo URL is provided.
+
+## Health and jobs
+
+GET `/health` checks liveness; GET `/ready` checks database and worker readiness. POST `/api/run` returns 202 and the UI polls the persistent job until completion. Interrupted running jobs are marked failed on restart; queued work stays available.
 
 ## Existing runtime data
 

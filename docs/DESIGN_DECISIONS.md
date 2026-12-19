@@ -2,7 +2,7 @@
 
 | Decision | Alternative considered | Reason and trade-off |
 | --- | --- | --- |
-| Deterministic service modules | Let an LLM select quantities/vendors | Python computes authoritative numbers, supplier eligibility and risk flags; the optional LLM may supply explanation text only. |
+| Deterministic service modules | Let an LLM select quantities/vendors | Python computes authoritative numbers, supplier eligibility and risk flags; the optional copilot may propose whitelisted scenario settings and supply explanation text only. |
 | SMA demand estimate | Complex ML forecasting | Simple, transparent baseline for a short dataset. Rolling-origin backtesting evaluates naive and SMA without changing the planner. |
 | FEFO expiry-aware stock simulation | Count every batch as usable | Separates expired and projected-waste inventory and estimates stock coverage. The assumptions are planning approximations. |
 | SciPy/HiGHS integer optimization | Greedy cheapest-vendor selection | Enforces pack/MOQ, availability, deadline and global cost constraints while optimizing priorities lexicographically. |
