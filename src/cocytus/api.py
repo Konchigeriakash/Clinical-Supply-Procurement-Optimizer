@@ -27,6 +27,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cocytus import __version__
 from cocytus.audit import DEFAULT_AUDIT_LOG_PATH
+from cocytus.cache import cache_key, cached_plan
 from cocytus.coordinator.plan import SupplyPlan
 from cocytus.coordinator.store import DEFAULT_PLANS_DIR, list_plans, load_plan
 from cocytus.db import (
@@ -41,7 +42,7 @@ from cocytus.db import (
     query_received_deliveries,
     resolve_db_path,
 )
-from cocytus.jobs import IdempotencyConflict, JobWorker, enqueue_job, get_job, public_job
+from cocytus.jobs import IdempotencyConflict, JobWorker, SolveResult, enqueue_job, get_job, public_job
 from cocytus.llm import LLMClient
 from cocytus.loader import (
     CSV_FILES,
@@ -186,6 +187,14 @@ class RunPlanRequest(BaseModel):
     need_overrides: list[NeedOverrideInput] = Field(default_factory=list)
     approved_late_suppliers: dict[str, list[str]] = Field(default_factory=dict)
     user: str = Field(default="Coordinator", min_length=1)
+
+
+class ScenarioComparisonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dataset_dir: str
+    procurement_month: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    budgets: list[float] = Field(min_length=2, max_length=8)
+    user: str = "Coordinator"
 
 
 class OverridePlanRequest(BaseModel):
@@ -343,14 +352,21 @@ def create_app(
             return resolve_db_path(db_path)
         return resolve_db_path(None)
 
-    def execute_job(payload: dict) -> SupplyPlan:
+    def execute_job(payload: dict) -> SolveResult:
         req = RunPlanRequest.model_validate({key: value for key, value in payload.items() if key != "dataset_hash"})
-        return build_and_save_plan(
+        key = cache_key(payload, _active_db()) if llm_client is None else None
+        existing = cached_plan(key, _active_db()) if key else None
+        if existing is not None:
+            return SolveResult(existing, key, True)
+        plan = build_and_save_plan(
             data_dir=req.dataset_dir, plans_dir=plans_root, audit_log_path=audit_path,
             llm_client=llm_client, budget_inr=req.budget_inr, procurement_month=req.procurement_month,
             need_overrides=req.need_overrides, approved_late_suppliers=req.approved_late_suppliers,
             user=req.user.strip(), db_path=_active_db(), persist=False,
         )
+        if key and key != cache_key(payload, _active_db()):
+            raise ValueError("Planning inputs changed during solve; submit a fresh job.")
+        return SolveResult(plan, key)
 
     worker = JobWorker(_active_db(), audit_path, execute_job)
 
@@ -626,6 +642,14 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         worker.wake.set()
         return public_job(job)
+
+    @app.post("/api/scenarios", status_code=202)
+    def api_scenarios(req: ScenarioComparisonRequest) -> dict[str, Any]:
+        if any(not math.isfinite(budget) or budget < 0 for budget in req.budgets):
+            raise HTTPException(422, "Budgets must be finite and nonnegative")
+        jobs = [api_run(RunPlanRequest(dataset_dir=req.dataset_dir, procurement_month=req.procurement_month,
+                                      budget_inr=budget, user=req.user), None) for budget in req.budgets]
+        return {"jobs": jobs}
 
     @app.get("/api/jobs/{job_id}")
     def api_job(job_id: str) -> dict[str, Any]:

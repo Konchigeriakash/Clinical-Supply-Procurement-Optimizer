@@ -15,3 +15,7 @@
 | Compound incoming stock index | Full scan and temporary sort | Matches dataset filter and arrival/PO ordering, reducing measured lookup latency at the cost of index maintenance. |
 
 Alternatives describe design trade-offs. Only the documented [forecast](FORECAST_BACKTEST.md) and [performance](PERFORMANCE.md) comparisons have measured results.
+
+## Content-addressed scenarios
+
+Cache only verified pending plans. The key hashes source CSVs, normalized scenario configuration, code, committed budget, stock and inbound receipts. Approved, edited or rejected plans are never reused. Live LLM runs bypass the cache to avoid reusing generated text. SQLite stores the pointer atomically with the plan and job. Scenario comparison submits independent jobs and reads canonical outcomes.

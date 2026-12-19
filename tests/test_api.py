@@ -252,3 +252,29 @@ def test_run_is_idempotent_and_times_out_without_persisting_plan(client, copied_
         assert job["status"] in {"queued", "running"}
         time.sleep(0.03)
     raise AssertionError("Expected timed_out job")
+
+def test_content_cache_and_scenario_comparison(client, copied_data_dir):
+    payload = {"dataset_dir": str(copied_data_dir), "budget_inr": 170000}
+    first = wait_for_job(client, client.post("/api/run", json=payload))
+    replay = wait_for_job(client, client.post("/api/run", json=payload))
+    assert not first["cache_hit"]
+    assert replay["cache_hit"]
+    assert replay["plan_id"] == first["plan_id"]
+    other = wait_for_job(client, client.post("/api/run", json={**payload, "budget_inr": 160000}))
+    assert not other["cache_hit"]
+    assert other["plan_id"] != first["plan_id"]
+    response = client.post("/api/scenarios", json={"dataset_dir": str(copied_data_dir), "budgets": [170000, 160000]})
+    assert response.status_code == 202
+    for job in response.json()["jobs"]:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            current = client.get(f"/api/jobs/{job['job_id']}").json()
+            if current["status"] == "done":
+                break
+            assert current["status"] in {"queued", "running"}, current
+            time.sleep(0.03)
+        else:
+            pytest.fail("Scenario job did not finish")
+        assert current["cache_hit"]
+        plan = client.get(f"/api/plan/{current['plan_id']}").json()["plan"]
+        assert plan["budget_plan"]["optimization"]["stage_results"]

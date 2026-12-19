@@ -30,6 +30,12 @@ _SCHEMA_SQL = (
     );
     """,
     """
+    CREATE TABLE IF NOT EXISTS solve_cache (
+        cache_key TEXT PRIMARY KEY,
+        plan_id TEXT NOT NULL
+    );
+    """,
+    """
     CREATE TABLE IF NOT EXISTS plans (
         plan_id TEXT NOT NULL,
         version INTEGER NOT NULL,
@@ -161,6 +167,8 @@ def resolve_db_path(db_path: str | Path | None = None) -> Path:
 def _ensure_schema(conn: sqlite3.Connection) -> None:
     for stmt in _SCHEMA_SQL:
         conn.execute(stmt)
+    if "cache_hit" not in {row["name"] for row in conn.execute("PRAGMA table_info(solve_jobs)")}:
+        conn.execute("ALTER TABLE solve_jobs ADD COLUMN cache_hit INTEGER NOT NULL DEFAULT 0")
     cols = {
         str(row["name"])
         for row in conn.execute("PRAGMA table_info(incoming_po_stock)").fetchall()

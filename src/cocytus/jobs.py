@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -15,6 +16,14 @@ from cocytus.budget.engine import SOLVER_TIME_LIMIT_SECONDS
 from cocytus.coordinator.plan import SupplyPlan
 from cocytus.db import _connect, _read_only, _upsert_plan_conn
 from cocytus.loader import compute_dataset_hash
+
+
+@dataclass(frozen=True)
+class SolveResult:
+    plan: SupplyPlan
+    cache_key: str | None = None
+    cache_hit: bool = False
+    explanation: str | None = None
 
 
 class IdempotencyConflict(ValueError):
@@ -53,7 +62,7 @@ def get_job(db_path: Path, job_id: str) -> dict | None:
 
 
 def public_job(row: dict) -> dict:
-    return {key: row[key] for key in ("job_id", "status", "plan_id", "error", "explanation", "created_at", "updated_at")}
+    return {key: row[key] for key in ("job_id", "status", "plan_id", "error", "explanation", "created_at", "updated_at", "cache_hit")}
 
 
 def recover_interrupted_jobs(db_path: Path) -> None:
@@ -77,7 +86,8 @@ def claim_job(db_path: Path) -> dict | None:
 
 
 def finish_job(db_path: Path, job_id: str, status: str, *, plan: SupplyPlan | None = None,
-               error: str | None = None, explanation: str | None = None) -> None:
+               error: str | None = None, explanation: str | None = None,
+               cache_key: str | None = None, cache_hit: bool = False) -> None:
     with _connect(db_path) as conn:
         conn.commit()
         conn.execute("BEGIN IMMEDIATE")
@@ -85,15 +95,22 @@ def finish_job(db_path: Path, job_id: str, status: str, *, plan: SupplyPlan | No
         if row is None or row["status"] != "running":
             return
         if status == "done" and plan is not None:
-            _upsert_plan_conn(conn, plan)
+            if cache_hit:
+                current = conn.execute("SELECT status FROM plans WHERE plan_id=? ORDER BY version DESC LIMIT 1", (plan.plan_id,)).fetchone()
+                if current is None or current["status"] != "pending_approval":
+                    raise ValueError("Cached plan changed; submit a fresh job.")
+            else:
+                _upsert_plan_conn(conn, plan)
+                if cache_key:
+                    conn.execute("INSERT OR REPLACE INTO solve_cache VALUES (?,?)", (cache_key, plan.plan_id))
         conn.execute(
-            "UPDATE solve_jobs SET status=?,plan_id=?,error=?,explanation=?,updated_at=? WHERE job_id=?",
-            (status, plan.plan_id if status == "done" and plan else None, error, explanation, _now(), job_id),
+            "UPDATE solve_jobs SET status=?,plan_id=?,error=?,explanation=?,cache_hit=?,updated_at=? WHERE job_id=?",
+            (status, plan.plan_id if status == "done" and plan else None, error, explanation, int(cache_hit), _now(), job_id),
         )
 
 
 class JobWorker:
-    def __init__(self, db_path: Path, audit_path: Path, execute: Callable[[dict], SupplyPlan],
+    def __init__(self, db_path: Path, audit_path: Path, execute: Callable[[dict], SupplyPlan | SolveResult],
                  timeout_seconds: float = SOLVER_TIME_LIMIT_SECONDS):
         self.db_path = db_path
         self.audit_path = audit_path
@@ -131,9 +148,12 @@ class JobWorker:
                 payload = json.loads(job["payload_json"])
                 if compute_dataset_hash(payload["dataset_dir"]) != payload["dataset_hash"]:
                     raise ValueError("Dataset changed after submission; submit a fresh job.")
-                plan = self.execute(payload)
+                result = self.execute(payload)
+                if isinstance(result, SupplyPlan):
+                    result = SolveResult(result)
+                plan = result.plan
                 optimization = plan.budget_plan.optimization
-                for stage in optimization.stage_results:
+                for stage in ([] if result.cache_hit else optimization.stage_results):
                     write_service_audit_entry(action="solver_stage", user="worker", plan_id=plan.plan_id,
                         details=stage.model_dump(mode="json"), log_path=self.audit_path, db_path=self.db_path)
                 if time.monotonic() - start >= self.timeout_seconds or any(s.timed_out for s in optimization.stage_results):
@@ -143,7 +163,8 @@ class JobWorker:
                 else:
                     if compute_dataset_hash(payload["dataset_dir"]) != payload["dataset_hash"]:
                         raise ValueError("Dataset changed during solve; submit a fresh job.")
-                    finish_job(self.db_path, job_id, "done", plan=plan)
+                    finish_job(self.db_path, job_id, "done", plan=plan, cache_key=result.cache_key,
+                               cache_hit=result.cache_hit, explanation=result.explanation)
             except Exception as exc:
                 timed_out = time.monotonic() - start >= self.timeout_seconds
                 finish_job(self.db_path, job_id, "timed_out" if timed_out else "failed",
