@@ -68,6 +68,8 @@ jobs:
         run: docker compose up --build --wait --wait-timeout 120
       - name: Verify local API
         run: |
+          curl -fsS http://127.0.0.1:8000/ | grep -qi 'cocytus'
+          curl -fsS -o /dev/null http://127.0.0.1:8000/app.js
           curl -fsS http://127.0.0.1:8000/api/health
           curl -fsS http://127.0.0.1:8000/api/config
           curl -fsS -H 'Content-Type: application/json' -d '{"dataset_dir":"data","user":"CI fixture"}' http://127.0.0.1:8000/api/run > /tmp/cocytus-plan.json

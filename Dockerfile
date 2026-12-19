@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 COCYTUS_DB=/app/runtime/cocytus.db
+ENV PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 COCYTUS_DB=/app/runtime/cocytus.db COCYTUS_FRONTEND_DIR=/app/frontend
 COPY pyproject.toml requirements.lock ./
 COPY src ./src
 RUN pip install --no-cache-dir -c requirements.lock setuptools==80.9.0 wheel==0.45.1 \

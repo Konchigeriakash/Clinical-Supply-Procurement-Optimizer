@@ -6,6 +6,7 @@ import argparse
 import csv
 import math
 import mimetypes
+import os
 import re
 import shutil
 import threading
@@ -76,7 +77,7 @@ SIMULATION_NOTICE = "SIMULATED, nothing is sent to suppliers"
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _PRODUCT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _DEFAULT_RUNTIME_DATASETS_DIR = Path("runtime") / "datasets"
-_DEFAULT_FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+_DEFAULT_FRONTEND_DIR = Path(os.environ.get("COCYTUS_FRONTEND_DIR", str(Path(__file__).resolve().parents[2] / "frontend")))
 MAX_DATASET_PAYLOAD_BYTES = 512 * 1024
 
 
