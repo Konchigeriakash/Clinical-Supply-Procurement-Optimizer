@@ -37,6 +37,10 @@ jobs:
       - name: Run pytest test suite
         run: pytest -v --junitxml=test-results/junit.xml
 
+      - name: Measure cold and cached jobs
+        if: matrix.python-version == '3.11'
+        run: python scripts/benchmark_cache.py
+
       - name: Forecast backtest on both datasets
         if: matrix.python-version == '3.11'
         run: |

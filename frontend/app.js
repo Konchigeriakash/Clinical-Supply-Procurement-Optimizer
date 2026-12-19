@@ -424,6 +424,61 @@ async function waitForSolve(jobId) {
   }
 }
 
+async function compareScenarios() {
+  const output = $("scenario-results");
+  const budgets = $("scenario-budgets").value.split(",").map((value) => Number(value.trim()));
+  output.replaceChildren();
+  if (budgets.length < 2 || budgets.length > 8 || budgets.some((value) => !Number.isFinite(value) || value < 0)) {
+    output.textContent = "Enter two to eight valid budget caps.";
+    return;
+  }
+  $("btn-compare-scenarios").disabled = true;
+  try {
+    const response = await apiJson("/api/scenarios", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({dataset_dir: state.datasetDir, procurement_month: $("setup-month").value || state.procurementMonth, budgets})});
+    const table = el("table", "");
+    const header = el("tr", "");
+    for (const label of ["Budget", "Spend", "Critical", "Essential", "Routine", "Risks", "Objectives"]) header.append(el("th", "", label));
+    table.append(header);
+    output.append(table);
+    for (const [index, job] of response.jobs.entries()) {
+      const row = el("tr", "");
+      row.append(el("td", "", fmtInr(budgets[index])));
+      const status = el("td", "", "Queued");
+      status.colSpan = 6;
+      row.append(status);
+      table.append(row);
+      try {
+        const result = await waitForSolve(job.job_id);
+        const plan = result.plan;
+        const budget = plan.budget_plan;
+        const opt = budget.optimization;
+        status.remove();
+        row.append(el("td", "", fmtInr(budget.total_spent_inr)));
+        for (const tier of ["critical", "essential", "routine"]) {
+          const pct = opt[tier + "_fulfilled_pct"];
+          const cell = el("td", "", pct.toFixed(1) + "%");
+          const bar = el("progress", "");
+          bar.max = 100;
+          bar.value = pct;
+          cell.append(bar);
+          row.append(cell);
+        }
+        row.append(el("td", "", String((plan.risk_report.flags || []).length)));
+        row.append(el("td", "", opt.stage_results.map((stage) => stage.objective ?? "—").join(" / ")));
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }
+    await refreshSavedPlansSelect();
+  } catch (error) {
+    output.textContent = error.message;
+  } finally {
+    $("btn-compare-scenarios").disabled = false;
+    showLoading(false);
+  }
+}
+
 async function buildOrderPlan() {
   showError("");
   const budgetVal = Number($("setup-budget").value);
@@ -1145,6 +1200,7 @@ function wireEvents() {
   $("btn-toggle-adjust").addEventListener("click", openPreRunAdjustPanel);
   $("btn-find-needs").addEventListener("click", buildOrderPlan);
   $("btn-run-from-adjust").addEventListener("click", buildOrderPlan);
+  $("btn-compare-scenarios").addEventListener("click", compareScenarios);
   $("btn-load-saved-plan").addEventListener("click", loadSavedPlanById);
 
   $("btn-reset-need-overrides").addEventListener("click", () => {

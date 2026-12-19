@@ -107,6 +107,14 @@
           </div>
 
           <hr class="divider">
+          <h4>Compare budget scenarios</h4>
+          <label for="scenario-budgets">Budget caps in INR (comma-separated)</label>
+          <div class="inline-row">
+            <input id="scenario-budgets" value="100000, 150000, 180000">
+            <button type="button" id="btn-compare-scenarios" class="btn btn-secondary">Compare</button>
+          </div>
+          <div id="scenario-results" aria-live="polite"></div>
+          <hr class="divider">
           <h4>Open a Saved Plan</h4>
           <div class="inline-row">
             <select id="saved-plans-select" aria-label="Saved plans"></select>
