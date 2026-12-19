@@ -107,6 +107,14 @@
           </div>
 
           <hr class="divider">
+          <div id="copilot-panel" hidden>
+            <h4>What-if copilot</h4>
+            <label for="copilot-request">Describe a budget and month</label>
+            <input id="copilot-request" maxlength="2000" placeholder="Plan for 2026-12 with INR 150000">
+            <button type="button" id="btn-copilot" class="btn btn-secondary">Run scenario</button>
+            <p id="copilot-result" aria-live="polite"></p>
+            <hr class="divider">
+          </div>
           <h4>Compare budget scenarios</h4>
           <label for="scenario-budgets">Budget caps in INR (comma-separated)</label>
           <div class="inline-row">

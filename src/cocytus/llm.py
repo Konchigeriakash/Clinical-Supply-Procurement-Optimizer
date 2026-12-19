@@ -52,6 +52,7 @@ class AnthropicClient:
         model: str | None = None,
         api_key: str | None = None,
         max_tokens: int | None = None,
+        timeout: float | None = None,
     ) -> None:
         try:
             import anthropic
@@ -75,7 +76,7 @@ class AnthropicClient:
             if max_tokens is not None
             else (int(env_max) if env_max else self.DEFAULT_MAX_TOKENS)
         )
-        self._client = anthropic.Anthropic(api_key=resolved_key)
+        self._client = anthropic.Anthropic(api_key=resolved_key, **({"timeout": timeout, "max_retries": 0} if timeout is not None else {}))
 
     def complete(
         self,

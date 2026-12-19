@@ -17,3 +17,7 @@ Measure wall-clock solver time, gap/stage status, SQLite write lock wait, read q
 ## Async solve jobs
 
 One in-process worker claims queued jobs atomically in SQLite. Running jobs found after restart are marked failed rather than silently retried; clients can submit a new idempotency key. Completion and plan persistence share a transaction. The worker enforces the solver's 30-second limit and rejects results that complete beyond its wall-clock allowance. Native solver calls are cooperative; a thread cannot forcibly interrupt an arbitrary blocked operation. At measured saturation, move the same job contract to a separate bounded worker process, with leases/heartbeats and controlled retries before considering any external broker.
+
+## Cached scenarios and copilot
+
+The cache is a SQLite lookup of verified pending plans. At higher scale measure growth, add retention, and use a consistent database snapshot for cache inputs across distributed workers. The copilot uses the same job queue and an explicit approval endpoint; model calls can eventually move to a bounded pool if observed queue delays justify it.

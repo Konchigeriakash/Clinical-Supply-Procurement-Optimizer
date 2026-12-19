@@ -6,7 +6,7 @@ A Python application that helps a clinic plan medicine procurement under a limit
 
 **[Architecture](docs/architecture.md) · [Design decisions](docs/DESIGN_DECISIONS.md) · [Forecast backtest](docs/FORECAST_BACKTEST.md) · [Performance](docs/PERFORMANCE.md) · [Interview preparation](docs/INTERVIEW_PREP.md)**
 
-[Scaling](docs/SCALING.md) · [Dataset sources](data/real_world_clinical/SOURCES.md) · [Agent walkthrough](walkthrough/)
+[Scaling](docs/SCALING.md) · [Dataset sources](data/real_world_clinical/SOURCES.md) · [Module walkthrough](walkthrough/)
 
 This is a local-only procurement planning prototype, with no authentication system. Purchase orders are simulated and never sent to suppliers. It is intended for demonstration and development, with no public hosted deployment.
 
@@ -162,3 +162,9 @@ docs/           System architecture and behavior
 
 The application creates local runtime databases, generated orders and audit logs on demand. The source repository contains the inputs, code, and documentation needed to reproduce the demonstration.
 
+
+## Async scenarios and optional copilot
+
+`POST /api/run` queues a job and returns 202. Poll `GET /api/jobs/{id}` for its status. The local UI compares multiple budget caps and shows stored coverage, spend, risk counts and solver objectives. Identical deterministic planning inputs reuse a verified pending plan.
+
+Set `COCYTUS_COPILOT_ENABLED=1` before starting the local server to reveal the what-if input. Without an API key, the deterministic mock extracts an explicit INR budget and YYYY-MM month. With `ANTHROPIC_API_KEY` and the Anthropic package installed, the optional model proposes only those settings and explains verified results. The human must explicitly approve a pending plan. See [copilot design](docs/COPILOT_DESIGN.md).

@@ -35,3 +35,11 @@
 3. **Does the inventory represent a complete warehouse ledger?** No. Receipts update planning stock, but consumption, disposal and reconciliation are not modeled as durable movements. Legacy receipts without expiry cannot safely become usable stock.
 4. **Can a timeout establish optimality?** No. A feasible incumbent may be useful but the full lexicographic optimum is unproven. The stage metadata exposes that limitation.
 5. **Is SQLite enough at large scale?** It is appropriate for one local demo. A single writer limits concurrency; multi-tenant workloads and security would need new infrastructure and a separate requirements review.
+
+## Async jobs, caching and copilot
+
+- What makes job submissions idempotent? A unique SQLite idempotency key binds a request to its stored payload and job ID; different payloads with the same key conflict.
+- How do you recover after a crash? The single local worker marks interrupted running jobs failed and leaves queued jobs available; retry explicitly.
+- How do you invalidate cache entries? Hash CSV content, normalized configuration, code and runtime stock/reservations. Reuse only pending plans.
+- Why is the LLM not trusted to optimize? It receives a narrow schema for budget/month, and the deterministic engine and verifier produce the canonical plan.
+- What does the offline eval measure? Fixed extraction/rejection cases against a deterministic mock, including adversarial approval and quantity requests. Live-model quality requires a separate evaluation.

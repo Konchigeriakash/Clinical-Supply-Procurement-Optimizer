@@ -28,3 +28,7 @@ python scripts/benchmark_incoming.py
 The benchmark writes only to a temporary disposable database. The [workflow](../.github/workflows/performance.yml) compares the pinned pre-index source and the candidate on one runner.
 
 See [FORECAST_BACKTEST.md](FORECAST_BACKTEST.md) for the measured forecast quality experiment; it is separate from query latency.
+
+## Content-addressed cache experiment
+
+[GitHub Actions Python 3.11 run](https://github.com/Konchigeriakash/Cocytus/actions/runs/50465889222/job/155715837141): six cold/warm pairs on the bundled dataset using FastAPI TestClient and a temporary SQLite database, measured from POST to completed polling. Cold median **329.64 ms**, warm median **56.115 ms** (5.87x faster). Cold samples (ms): 315.21, 437.62, 323.99, 304.99, 360.77, 335.29. Warm samples: 63.61, 58.39, 55.49, 56.06, 55.84, 56.17. Run `python scripts/benchmark_cache.py`. This includes polling and local process overhead; it is a small CI benchmark, not a production load test.
