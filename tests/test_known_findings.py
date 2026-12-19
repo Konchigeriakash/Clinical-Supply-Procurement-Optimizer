@@ -1,0 +1,133 @@
+"""Regression specifications for the four known high-severity findings."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from threading import Barrier
+from types import SimpleNamespace
+
+import pytest
+
+from cocytus.budget import BudgetAgent
+from cocytus.budget import engine
+from cocytus.db import get_monthly_committed, init_db, query_incoming_po_stock
+from cocytus.llm import LLMResponse
+from cocytus.need import NeedAgent
+from cocytus.need.calculations import assess_product_need
+from cocytus.need.schemas import NeedOverrideInput
+from cocytus.services import (
+    _load_dataset_with_runtime_records,
+    approve_plan,
+    build_and_save_plan,
+    mark_delivery_received,
+)
+from cocytus import services
+from cocytus.sourcing import SourcingAgent
+
+
+def _paths(tmp_path):
+    return {
+        "plans_dir": tmp_path / "plans",
+        "audit_log_path": tmp_path / "audit.jsonl",
+        "db_path": tmp_path / "runtime.db",
+    }
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Cross-plan budget check and commit are separate writes")
+def test_concurrent_plans_cannot_overcommit(copied_data_dir, tmp_path, monkeypatch):
+    paths = _paths(tmp_path)
+    init_db(paths["db_path"])
+    first = build_and_save_plan(data_dir=copied_data_dir, **paths)
+    second = build_and_save_plan(data_dir=copied_data_dir, **paths)
+    cap = first.budget_plan.allocated_budget_inr
+    assert first.budget_plan.total_spent_inr + second.budget_plan.total_spent_inr > cap
+    original = services.get_monthly_committed
+    barrier = Barrier(2)
+
+    def synchronize_reads(*args, **kwargs):
+        result = original(*args, **kwargs)
+        barrier.wait(timeout=15)
+        return result
+
+    monkeypatch.setattr(services, "get_monthly_committed", synchronize_reads)
+
+    def approve(plan):
+        try:
+            approve_plan(plan.plan_id, user="Reviewer", orders_dir=tmp_path / "orders", **paths)
+        except ValueError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(approve, [first, second]))
+    committed = get_monthly_committed(str(copied_data_dir), first.procurement_month, db_path=paths["db_path"])
+    assert sum(results) == 1
+    assert committed <= cap + 0.02
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Receipts disappear from incoming stock without adding on-hand batches")
+def test_received_delivery_enters_on_hand_stock(copied_data_dir, tmp_path):
+    paths = _paths(tmp_path)
+    init_db(paths["db_path"])
+    plan = build_and_save_plan(data_dir=copied_data_dir, **paths)
+    approve_plan(plan.plan_id, user="Reviewer", orders_dir=tmp_path / "orders", **paths)
+    db_path = paths["db_path"]
+    row = query_incoming_po_stock(dataset_dir=str(copied_data_dir), db_path=db_path)[0]
+    pid = str(row["product_id"])
+    before, _ = _load_dataset_with_runtime_records(copied_data_dir, db_path=db_path)
+    mark_delivery_received(
+        plan_id=plan.plan_id, product_id=pid, supplier_id=str(row["supplier_id"]),
+        received_qty=int(row["qty"]), actual_arrival_date=date.fromisoformat(str(row["arrival_date"])),
+        user="Receiver", audit_log_path=paths["audit_log_path"], db_path=db_path,
+    )
+    after, _ = _load_dataset_with_runtime_records(copied_data_dir, db_path=db_path)
+    assert sum(b.qty for b in after.batches_for(pid)) == sum(b.qty for b in before.batches_for(pid)) + int(row["qty"])
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="A failed priority stage can be followed by cost solve labeled optimal")
+def test_incomplete_solver_is_not_optimal(canonical_dataset, tmp_path, monkeypatch):
+    audit = tmp_path / "audit.jsonl"
+    needs = NeedAgent(canonical_dataset, audit_log_path=audit).run_all()
+    sourcing = SourcingAgent(canonical_dataset, audit_log_path=audit).run_all(needs)
+    original = engine.milp
+    calls = 0
+
+    def fail_first(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return SimpleNamespace(success=False, x=None, status=1, message="Time limit reached")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "milp", fail_first)
+    plan = BudgetAgent(canonical_dataset, audit_log_path=audit).run(needs, sourcing)
+    assert "optimal" not in plan.optimization.solver_status_note.lower()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Need verifier accepts LLM-invented manual override")
+def test_llm_cannot_self_authorize_need_override(canonical_dataset, tmp_path):
+    pid = canonical_dataset.product_ids()[0]
+    baseline = assess_product_need(pid, canonical_dataset)
+    forged = assess_product_need(
+        pid, canonical_dataset,
+        override=NeedOverrideInput(product_id=pid, net_need=baseline.net_need + 10, note="AI override"),
+    )
+
+    class FakeLLM:
+        def complete(self, system, messages, tools):
+            return LLMResponse(text=forged.model_dump_json())
+
+    result = NeedAgent(canonical_dataset, llm_client=FakeLLM(), audit_log_path=tmp_path / "audit.jsonl").run_product(pid)
+    assert result.net_need == baseline.net_need
+    assert result.manual_override is False
+
+
+def test_canonical_solver_golden_output(canonical_dataset, tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    needs = NeedAgent(canonical_dataset, audit_log_path=audit).run_all()
+    sourcing = SourcingAgent(canonical_dataset, audit_log_path=audit).run_all(needs)
+    plan = BudgetAgent(canonical_dataset, audit_log_path=audit).run(needs, sourcing)
+    assert plan.total_spent_inr == 179988.0
+    assert plan.remaining_budget_inr == 12.0
+    assert plan.optimization.critical_fulfilled_pct == 100.0
+    assert round(plan.optimization.essential_fulfilled_pct, 1) == 54.1
+    assert next(line for line in plan.line_items if line.product_id == "P06").funded_qty == 0
