@@ -244,6 +244,7 @@ def build_and_save_plan(
     approved_late_suppliers: dict[str, list[str]] | None = None,
     user: str = "Coordinator",
     db_path: str | Path | None = None,
+    persist: bool = True,
 ) -> SupplyPlan:
     """Run all agents, verify invariants, persist plan to SQLite, and log audit."""
     effective_db = _resolve_effective_db(plans_dir, db_path)
@@ -310,7 +311,8 @@ def build_and_save_plan(
     if errors:
         raise RuntimeError(f"SupplyPlan failed verification: {errors}")
 
-    save_plan(plan, plans_dir=plans_dir, db_path=effective_db)
+    if persist:
+        save_plan(plan, plans_dir=plans_dir, db_path=effective_db)
     write_service_audit_entry(
         action="build",
         user=user,

@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,19 @@ from cocytus.db import insert_audit, insert_audit_batch, resolve_db_path
 
 DEFAULT_AUDIT_LOG_PATH = Path("logs") / "audit.jsonl"
 MAX_AUDIT_LOG_BYTES = 5 * 1024 * 1024  # 5 MB
+_RUN_ID: ContextVar[str | None] = ContextVar('run_id', default=None)
+_RUN_DB: ContextVar[Path | None] = ContextVar('run_db', default=None)
+
+
+@contextmanager
+def run_audit_context(run_id: str, db_path: Path):
+    run_token = _RUN_ID.set(run_id)
+    db_token = _RUN_DB.set(db_path)
+    try:
+        yield
+    finally:
+        _RUN_ID.reset(run_token)
+        _RUN_DB.reset(db_token)
 
 
 def truncate_result(value: Any, max_chars: int = 400) -> str:
@@ -80,6 +95,8 @@ def _resolve_audit_db(
 ) -> Path:
     if db_path is not None:
         return resolve_db_path(db_path)
+    if _RUN_DB.get() is not None:
+        return _RUN_DB.get()
     if (os.environ.get("COCYTUS_DB") or os.environ.get("CLINIC_DB") or "").strip():
         return resolve_db_path(None)
     if log_path == DEFAULT_AUDIT_LOG_PATH:
@@ -107,7 +124,7 @@ def write_audit_entry(
     path.parent.mkdir(parents=True, exist_ok=True)
     _rotate_if_needed(path)
 
-    run_id = str(uuid4())
+    run_id = _RUN_ID.get() or str(uuid4())
     serialized_report = (
         final_report.model_dump(mode="json")
         if isinstance(final_report, BaseModel)
@@ -127,7 +144,7 @@ def write_audit_entry(
     if (os.environ.get("COCYTUS_AUDIT_FULL") or os.environ.get("CLINIC_AUDIT_FULL")) == "1":
         payloads_dir = path.parent / "payloads"
         payloads_dir.mkdir(parents=True, exist_ok=True)
-        payload_file = payloads_dir / f"{run_id}.json"
+        payload_file = payloads_dir / f"{uuid4()}.json"
         payload_file.write_text(
             json.dumps(
                 {"tool_calls": tool_calls, "final_report": serialized_report},
@@ -195,7 +212,7 @@ def write_audit_entries_batch(
         resolved_plan_id = raw_id if isinstance(raw_id, str) else None
         det = dict(details_list[idx]) if details_list and idx < len(details_list) else {}
         entry = {
-            "run_id": str(uuid4()),
+            "run_id": _RUN_ID.get() or str(uuid4()),
             "timestamp": now_iso,
             "user": user,
             "action": action,

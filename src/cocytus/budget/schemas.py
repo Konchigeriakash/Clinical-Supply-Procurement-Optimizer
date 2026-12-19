@@ -89,6 +89,8 @@ class SolverStageResult(BaseModel):
     message: str = ""
     objective: float | None = None
     mip_gap: float | None = None
+    timed_out: bool = False
+    elapsed_ms: float = Field(default=0.0, ge=0)
 
 
 class OptimizationSummary(BaseModel):

@@ -18,7 +18,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -41,6 +41,7 @@ from cocytus.db import (
     query_received_deliveries,
     resolve_db_path,
 )
+from cocytus.jobs import IdempotencyConflict, JobWorker, enqueue_job, get_job, public_job
 from cocytus.llm import LLMClient
 from cocytus.loader import (
     CSV_FILES,
@@ -342,10 +343,25 @@ def create_app(
             return resolve_db_path(db_path)
         return resolve_db_path(None)
 
+    def execute_job(payload: dict) -> SupplyPlan:
+        req = RunPlanRequest.model_validate({key: value for key, value in payload.items() if key != "dataset_hash"})
+        return build_and_save_plan(
+            data_dir=req.dataset_dir, plans_dir=plans_root, audit_log_path=audit_path,
+            llm_client=llm_client, budget_inr=req.budget_inr, procurement_month=req.procurement_month,
+            need_overrides=req.need_overrides, approved_late_suppliers=req.approved_late_suppliers,
+            user=req.user.strip(), db_path=_active_db(), persist=False,
+        )
+
+    worker = JobWorker(_active_db(), audit_path, execute_job)
+
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
         init_db(_active_db())
-        yield
+        worker.start()
+        try:
+            yield
+        finally:
+            worker.stop()
 
     app = FastAPI(title="Cocytus API", version=__version__, lifespan=_lifespan)
     init_db(_active_db())
@@ -372,6 +388,16 @@ def create_app(
             "img-src 'self' data:; object-src 'none'; base-uri 'self'"
         )
         return resp
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/ready")
+    def ready() -> dict[str, str]:
+        if not database_ready(_active_db()) or worker.thread is None or not worker.thread.is_alive():
+            raise HTTPException(status_code=503, detail="Worker or database not ready")
+        return {"status": "ready"}
 
     @app.get("/api/health")
     def api_health() -> dict[str, Any]:
@@ -586,30 +612,27 @@ def create_app(
             "simulation_notice": SIMULATION_NOTICE,
         }
 
-    @app.post("/api/run")
-    def api_run(req: RunPlanRequest) -> dict[str, Any]:
+    @app.post("/api/run", status_code=202)
+    def api_run(req: RunPlanRequest, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=128)) -> dict[str, Any]:
         resolved = _resolve_allowed_dataset_dir(req.dataset_dir, allowed_roots)
+        payload = req.model_dump(mode="json")
+        payload["dataset_dir"] = str(resolved.resolve())
         try:
-            plan = build_and_save_plan(
-                data_dir=resolved,
-                plans_dir=plans_root,
-                audit_log_path=audit_path,
-                llm_client=llm_client,
-                budget_inr=req.budget_inr,
-                procurement_month=req.procurement_month,
-                need_overrides=req.need_overrides,
-                approved_late_suppliers=req.approved_late_suppliers,
-                user=req.user.strip(),
-                db_path=_active_db(),
-            )
-        except (DataValidationError, ValueError) as exc:
+            payload["dataset_hash"] = compute_dataset_hash(resolved)
+            job = enqueue_job(_active_db(), payload, idempotency_key)
+        except IdempotencyConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (DataValidationError, ValueError, OSError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        worker.wake.set()
+        return public_job(job)
 
-        return {
-            "plan": plan.model_dump(mode="json"),
-            "presentation": build_plan_presentation(plan),
-            "simulation_notice": SIMULATION_NOTICE,
-        }
+    @app.get("/api/jobs/{job_id}")
+    def api_job(job_id: str) -> dict[str, Any]:
+        job = get_job(_active_db(), _validate_id(job_id, "job_id"))
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return public_job(job)
 
     @app.get("/api/plans")
     def api_plans() -> dict[str, Any]:

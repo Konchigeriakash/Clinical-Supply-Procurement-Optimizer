@@ -73,7 +73,16 @@ jobs:
           curl -fsS http://127.0.0.1:8000/api/health
           curl -fsS http://127.0.0.1:8000/api/config
           curl -fsS -H 'Content-Type: application/json' -d '{"dataset_dir":"data","user":"CI fixture"}' http://127.0.0.1:8000/api/run > /tmp/cocytus-plan.json
-          python -c 'import json; p=json.load(open("/tmp/cocytus-plan.json")); assert p'
+          python - <<'PY'
+          import json, time, urllib.request
+          job_id = json.load(open('/tmp/cocytus-plan.json'))['job_id']
+          for _ in range(120):
+              job = json.load(urllib.request.urlopen(f'http://127.0.0.1:8000/api/jobs/{job_id}'))
+              if job['status'] == 'done': break
+              assert job['status'] in ('queued', 'running'), job
+              time.sleep(.25)
+          else: raise AssertionError('Solve did not finish')
+          PY
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100

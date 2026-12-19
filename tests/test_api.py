@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cocytus.api import create_app
 
 
-def _make_client(copied_data_dir: Path, tmp_path: Path) -> TestClient:
+@pytest.fixture
+def client(copied_data_dir: Path, tmp_path: Path):
     app = create_app(
         data_dir=copied_data_dir,
         runtime_datasets_dir=tmp_path / "runtime_datasets",
@@ -18,18 +21,34 @@ def _make_client(copied_data_dir: Path, tmp_path: Path) -> TestClient:
         audit_log_path=tmp_path / "audit.jsonl",
         db_path=tmp_path / "cocytus.db",
     )
-    return TestClient(app)
+    with TestClient(app) as instance:
+        yield instance
+
+
+def wait_for_job(client, response):
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] == "done":
+            return job
+        assert job["status"] in {"queued", "running"}, job
+        time.sleep(0.03)
+    raise AssertionError("Job did not complete")
 
 
 def test_api_health_config_validate_and_datasets(
     copied_data_dir: Path,
     tmp_path: Path,
+    client: TestClient,
 ) -> None:
-    client = _make_client(copied_data_dir, tmp_path)
 
     health = client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
+    assert client.get("/health").status_code == 200
+    assert client.get("/ready").status_code == 200
     assert health.headers["X-Content-Type-Options"] == "nosniff"
     assert "Content-Security-Policy" in health.headers
 
@@ -49,15 +68,14 @@ def test_api_health_config_validate_and_datasets(
 def test_api_run_override_approve_orders_and_receive(
     copied_data_dir: Path,
     tmp_path: Path,
+    client: TestClient,
 ) -> None:
-    client = _make_client(copied_data_dir, tmp_path)
 
     run_resp = client.post(
         "/api/run",
         json={"dataset_dir": str(copied_data_dir), "user": "Dr. Rao"},
     )
-    assert run_resp.status_code == 200
-    plan_id = run_resp.json()["plan"]["plan_id"]
+    plan_id = wait_for_job(client, run_resp)["plan_id"]
 
     get_resp = client.get(f"/api/plan/{plan_id}")
     assert get_resp.status_code == 200
@@ -128,14 +146,12 @@ def test_api_run_override_approve_orders_and_receive(
     assert recv_resp.json()["delivery"]["on_time"] is True
 
 
-def test_api_reject_plan_flow(copied_data_dir: Path, tmp_path: Path) -> None:
-    client = _make_client(copied_data_dir, tmp_path)
+def test_api_reject_plan_flow(copied_data_dir: Path, tmp_path: Path, client: TestClient) -> None:
     run_resp = client.post(
         "/api/run",
         json={"dataset_dir": str(copied_data_dir), "user": "Dr. Rao"},
     )
-    assert run_resp.status_code == 200
-    plan_id = run_resp.json()["plan"]["plan_id"]
+    plan_id = wait_for_job(client, run_resp)["plan_id"]
 
     rej = client.post(
         f"/api/plan/{plan_id}/reject",
@@ -154,8 +170,8 @@ def test_api_reject_plan_flow(copied_data_dir: Path, tmp_path: Path) -> None:
 def test_api_needs_preview_and_custom_dataset(
     copied_data_dir: Path,
     tmp_path: Path,
+    client: TestClient,
 ) -> None:
-    client = _make_client(copied_data_dir, tmp_path)
 
     needs_resp = client.post(
         "/api/needs",
@@ -179,8 +195,8 @@ def test_api_needs_preview_and_custom_dataset(
 def test_api_rejects_path_traversal_and_invalid_ids(
     copied_data_dir: Path,
     tmp_path: Path,
+    client: TestClient,
 ) -> None:
-    client = _make_client(copied_data_dir, tmp_path)
 
     assert client.get("/api/plan/bad!id").status_code == 422
     assert client.get("/api/config", params={"dataset_dir": "../outside"}).status_code == 422
@@ -190,8 +206,8 @@ def test_api_rejects_path_traversal_and_invalid_ids(
 def test_api_serves_frontend_and_favicon(
     copied_data_dir: Path,
     tmp_path: Path,
+    client: TestClient,
 ) -> None:
-    client = _make_client(copied_data_dir, tmp_path)
     root = client.get("/")
     assert root.status_code == 200
     assert "text/html" in root.headers["content-type"]
@@ -200,8 +216,7 @@ def test_api_serves_frontend_and_favicon(
     assert fav.status_code == 204
 
 
-def test_streaming_body_limit(copied_data_dir: Path, tmp_path: Path) -> None:
-    client = _make_client(copied_data_dir, tmp_path)
+def test_streaming_body_limit(copied_data_dir: Path, tmp_path: Path, client: TestClient) -> None:
 
     def chunks():
         for _ in range(9):
@@ -209,3 +224,31 @@ def test_streaming_body_limit(copied_data_dir: Path, tmp_path: Path) -> None:
 
     response = client.post("/api/run", content=chunks(), headers={"Content-Type": "application/json"})
     assert response.status_code == 413
+
+
+def test_run_is_idempotent_and_times_out_without_persisting_plan(client, copied_data_dir, monkeypatch):
+    from types import SimpleNamespace
+
+    from cocytus.budget import engine
+
+    def timed_out(*args, **kwargs):
+        return SimpleNamespace(status=1, success=False, x=None, message="Time limit reached")
+
+    monkeypatch.setattr(engine, "milp", timed_out)
+    body = {"dataset_dir": str(copied_data_dir), "user": "Tester"}
+    headers = {"Idempotency-Key": "timeout-test"}
+    first = client.post("/api/run", json=body, headers=headers)
+    second = client.post("/api/run", json=body, headers=headers)
+    assert first.status_code == second.status_code == 202
+    assert first.json()["job_id"] == second.json()["job_id"]
+    assert client.post("/api/run", json={**body, "budget_inr": 1}, headers=headers).status_code == 409
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/jobs/{first.json()['job_id']}").json()
+        if job["status"] == "timed_out":
+            assert job["plan_id"] is None
+            assert client.get("/api/plans").json()["plans"] == []
+            return
+        assert job["status"] in {"queued", "running"}
+        time.sleep(0.03)
+    raise AssertionError("Expected timed_out job")

@@ -408,6 +408,22 @@ function recordNeedOverride(needRow, patch) {
   $("need-override-count").textContent = String(Object.keys(state.needOverrides).length);
 }
 
+let pendingSolveAttempt = null;
+
+async function waitForSolve(jobId) {
+  while (true) {
+    const job = await apiJson(`/api/jobs/${jobId}`);
+    if (job.status === "done") return apiJson(`/api/plan/${job.plan_id}`);
+    if (["failed", "timed_out"].includes(job.status)) {
+      const error = new Error(job.error || `Solve ${job.status}`);
+      error.terminal = true;
+      throw error;
+    }
+    showLoading(true, job.status === "queued" ? "Solve queued…" : "Calculating and verifying procurement plan…");
+    await new Promise((resolve) => setTimeout(resolve, 750));
+  }
+}
+
 async function buildOrderPlan() {
   showError("");
   const budgetVal = Number($("setup-budget").value);
@@ -418,24 +434,20 @@ async function buildOrderPlan() {
     return;
   }
 
-  showLoading(true, "Building the smartest order plan within your budget…");
+  const payload = JSON.stringify({ dataset_dir: state.datasetDir, procurement_month: monthVal, budget_inr: budgetVal,
+    need_overrides: Object.values(state.needOverrides), approved_late_suppliers: state.approvedLate, user: userVal });
+  if (pendingSolveAttempt?.payload !== payload) pendingSolveAttempt = { payload, key: crypto.randomUUID() };
+  showLoading(true, "Queuing procurement solve…");
   try {
-    const data = await apiJson("/api/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        dataset_dir: state.datasetDir,
-        procurement_month: monthVal,
-        budget_inr: budgetVal,
-        need_overrides: Object.values(state.needOverrides),
-        approved_late_suppliers: state.approvedLate,
-        user: userVal,
-      }),
-    });
+    const job = await apiJson("/api/run", { method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": pendingSolveAttempt.key }, body: payload });
+    const data = await waitForSolve(job.job_id);
+    pendingSolveAttempt = null;
     setActivePlan(data.plan, data.presentation);
     await refreshSavedPlansSelect();
     switchPage("decisions");
   } catch (err) {
+    if (err.terminal) pendingSolveAttempt = null;
     showError(err.message);
   } finally {
     showLoading(false);

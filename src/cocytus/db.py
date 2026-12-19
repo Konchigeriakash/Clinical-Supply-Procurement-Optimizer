@@ -17,6 +17,19 @@ DEFAULT_DB_PATH = Path("runtime") / "cocytus.db"
 
 _SCHEMA_SQL = (
     """
+    CREATE TABLE IF NOT EXISTS solve_jobs (
+        job_id TEXT PRIMARY KEY,
+        idempotency_key TEXT UNIQUE,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued','running','done','failed','timed_out')),
+        plan_id TEXT,
+        error TEXT,
+        explanation TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """,
+    """
     CREATE TABLE IF NOT EXISTS plans (
         plan_id TEXT NOT NULL,
         version INTEGER NOT NULL,
@@ -217,37 +230,41 @@ def init_db(db_path: str | Path | None = None) -> Path:
     return resolved
 
 
+def _upsert_plan_conn(conn: sqlite3.Connection, plan: SupplyPlan) -> None:
+    conn.execute(
+        """
+        INSERT INTO plans (
+            plan_id, version, parent_plan_id, status, dataset_dir,
+            dataset_hash, budget_inr, created_at, plan_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(plan_id, version) DO UPDATE SET
+            parent_plan_id = excluded.parent_plan_id,
+            status = excluded.status,
+            dataset_dir = excluded.dataset_dir,
+            dataset_hash = excluded.dataset_hash,
+            budget_inr = excluded.budget_inr,
+            created_at = excluded.created_at,
+            plan_json = excluded.plan_json
+        """,
+        (
+            plan.plan_id,
+            int(plan.version),
+            plan.parent_plan_id,
+            plan.status,
+            plan.dataset_dir,
+            plan.dataset_hash,
+            float(plan.config.monthly_budget_inr),
+            plan.created_at.isoformat(),
+            plan.model_dump_json(),
+        ),
+    )
+
+
 def upsert_plan(plan: SupplyPlan, db_path: str | Path | None = None) -> Path:
     """Insert or update a SupplyPlan record in the plans table."""
     resolved = resolve_db_path(db_path)
     with _connect(resolved) as conn:
-        conn.execute(
-            """
-            INSERT INTO plans (
-                plan_id, version, parent_plan_id, status, dataset_dir,
-                dataset_hash, budget_inr, created_at, plan_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(plan_id, version) DO UPDATE SET
-                parent_plan_id = excluded.parent_plan_id,
-                status = excluded.status,
-                dataset_dir = excluded.dataset_dir,
-                dataset_hash = excluded.dataset_hash,
-                budget_inr = excluded.budget_inr,
-                created_at = excluded.created_at,
-                plan_json = excluded.plan_json
-            """,
-            (
-                plan.plan_id,
-                int(plan.version),
-                plan.parent_plan_id,
-                plan.status,
-                plan.dataset_dir,
-                plan.dataset_hash,
-                float(plan.config.monthly_budget_inr),
-                plan.created_at.isoformat(),
-                plan.model_dump_json(),
-            ),
-        )
+        _upsert_plan_conn(conn, plan)
     return resolved
 
 
@@ -740,7 +757,7 @@ def reserve_approved_plan(
         conn.execute(
             "INSERT INTO audit (ts, event, plan_id, actor, payload_json) VALUES (?, ?, ?, ?, ?)",
             (now, "approve", plan.plan_id, plan.approved_by or "system",
-             json.dumps({"action": "approve", "plan_id": plan.plan_id, "user": plan.approved_by,
+             json.dumps({"run_id": plan.plan_id, "action": "approve", "plan_id": plan.plan_id, "user": plan.approved_by,
                          "details": {"version": plan.version, "total_spent_inr": spend_cents / 100,
                                      "procurement_month": month}})),
         )

@@ -12,3 +12,8 @@ Cocytus is a local single-process prototype. The following scenarios are project
 | Deployment | Keep the prototype on loopback. | Multi-user operation requires authentication, authorization, tenant isolation, audit controls, and operational validation as separate work. |
 
 Measure wall-clock solver time, gap/stage status, SQLite write lock wait, read query plans and forecast MAE/WAPE. The current synthetic benchmarks cover narrow development workloads only.
+
+
+## Async solve jobs
+
+One in-process worker claims queued jobs atomically in SQLite. Running jobs found after restart are marked failed rather than silently retried; clients can submit a new idempotency key. Completion and plan persistence share a transaction. The worker enforces the solver's 30-second limit and rejects results that complete beyond its wall-clock allowance. Native solver calls are cooperative; a thread cannot forcibly interrupt an arbitrary blocked operation. At measured saturation, move the same job contract to a separate bounded worker process, with leases/heartbeats and controlled retries before considering any external broker.

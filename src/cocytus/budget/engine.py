@@ -196,9 +196,10 @@ def _solve_milp_stages(
             dtype=float,
         )
         constraints = LinearConstraint(A, np.array(row_lb), np.array(row_ub))
-        remaining = deadline - time.monotonic()
+        start = time.monotonic()
+        remaining = deadline - start
         if remaining <= 0:
-            stage_results.append(SolverStageResult(stage=name, status="failed", message="Time limit reached"))
+            stage_results.append(SolverStageResult(stage=name, status="failed", message="Time limit reached", timed_out=True))
             return None, "failed"
         try:
             res = milp(
@@ -206,7 +207,7 @@ def _solve_milp_stages(
                 options={"mip_rel_gap": 0.0, "presolve": True, "time_limit": remaining},
             )
         except Exception as exc:
-            stage_results.append(SolverStageResult(stage=name, status="failed", message=str(exc)))
+            stage_results.append(SolverStageResult(stage=name, status="failed", message=str(exc), elapsed_ms=(time.monotonic() - start) * 1000))
             return None, "failed"
         candidate = getattr(res, "x", None)
         feasible = False
@@ -228,10 +229,14 @@ def _solve_milp_stages(
             "infeasible" if code == 2 else "failed"
         )
         gap = getattr(res, "mip_gap", None)
+        timed_out = (code == 1 and 'time limit' in str(getattr(res, 'message', '')).lower()) or time.monotonic() >= deadline
+        if timed_out:
+            status = 'feasible-with-gap' if feasible else 'failed'
         stage_results.append(SolverStageResult(
             stage=name, status=status, message=str(getattr(res, "message", "")),
             objective=float(np.dot(c_obj, candidate)) if feasible else None,
             mip_gap=float(gap) if gap is not None and np.isfinite(gap) else None,
+            timed_out=timed_out, elapsed_ms=(time.monotonic() - start) * 1000,
         ))
         return candidate if feasible else None, status
 
