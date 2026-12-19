@@ -656,6 +656,23 @@ def get_monthly_policy(dataset_dir: str, month: str, db_path: str | Path | None 
     return (policy["cap_cents"] / 100, policy["external_committed_cents"] / 100) if policy else None
 
 
+def ensure_monthly_policy(dataset_dir: str, month: str, cap_inr: float, external_inr: float,
+                          db_path: str | Path | None = None) -> tuple[float, float]:
+    """Initialize a dataset's policy once, independently of scenario settings."""
+    norm_dir = str(Path(dataset_dir).resolve())
+    with _connect(db_path) as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO monthly_budget_policy
+               (dataset_dir, month, cap_cents, external_committed_cents) VALUES (?, ?, ?, ?)""",
+            (norm_dir, month, round(cap_inr * 100), round(external_inr * 100)),
+        )
+        row = conn.execute(
+            "SELECT cap_cents, external_committed_cents FROM monthly_budget_policy WHERE dataset_dir = ? AND month = ?",
+            (norm_dir, month),
+        ).fetchone()
+        return row["cap_cents"] / 100, row["external_committed_cents"] / 100
+
+
 def reserve_approved_plan(
     plan: SupplyPlan,
     batch: GeneratedOrderBatch,

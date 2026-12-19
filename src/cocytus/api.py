@@ -104,7 +104,8 @@ class RequestSizeLimitMiddleware:
                 response = JSONResponse(status_code=413, content={"detail": f"Request payload exceeds {self.limit} byte limit"})
                 await response(scope, receive, send)
                 return
-            parts.append(chunk)
+            if chunk:
+                parts.append(chunk)
             if not message.get("more_body", False):
                 break
         body = b"".join(parts)

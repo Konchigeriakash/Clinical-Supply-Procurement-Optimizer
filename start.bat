@@ -66,7 +66,8 @@ if %errorlevel% neq 0 (
     )
   )
   set "PY_CMD=.venv\Scripts\python.exe"
-  ".venv\Scripts\python.exe" -m pip install -e .
+  ".venv\Scripts\python.exe" -m pip install -r requirements.lock
+  if !errorlevel! equ 0 ".venv\Scripts\python.exe" -m pip install --no-deps --no-build-isolation -e .
   if !errorlevel! neq 0 (
     echo.
     echo [ERROR] Failed to install package dependencies. Check your network/pip setup.

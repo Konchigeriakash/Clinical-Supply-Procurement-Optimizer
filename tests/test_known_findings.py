@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from cocytus.budget import BudgetAgent, engine
-from cocytus.db import get_monthly_committed, init_db, query_incoming_po_stock
+from cocytus.db import get_monthly_committed, get_monthly_policy, init_db, query_incoming_po_stock, query_orders
 from cocytus.llm import LLMResponse
 from cocytus.need import NeedAgent
 from cocytus.need.calculations import assess_product_need
@@ -132,6 +132,24 @@ def test_scenario_budget_cannot_raise_stored_monthly_cap(copied_data_dir, tmp_pa
     paths = _paths(tmp_path)
     high = build_and_save_plan(data_dir=copied_data_dir, budget_inr=1000000, **paths)
     assert high.budget_plan.total_spent_inr > 180000
+    assert get_monthly_policy(str(copied_data_dir), high.procurement_month, db_path=paths["db_path"]) == (180000.0, 0.0)
     with pytest.raises(ValueError, match="monthly budget policy"):
         approve_plan(high.plan_id, user="Reviewer", orders_dir=tmp_path / "orders", **paths)
     assert get_monthly_committed(str(copied_data_dir), high.procurement_month, db_path=paths["db_path"]) == 0
+
+
+def test_artifact_failure_does_not_undo_approved_budget(copied_data_dir, tmp_path, monkeypatch):
+    from cocytus import services
+
+    paths = _paths(tmp_path)
+    plan = build_and_save_plan(data_dir=copied_data_dir, **paths)
+
+    def fail_render(batch):
+        raise OSError("fixture disk unavailable")
+
+    monkeypatch.setattr(services, "render_order_artifacts", fail_render)
+    with pytest.warns(RuntimeWarning, match="artifacts can be regenerated"):
+        approved = approve_plan(plan.plan_id, user="Reviewer", orders_dir=tmp_path / "orders", **paths)
+    assert approved.status == "approved"
+    assert query_orders(plan.plan_id, db_path=paths["db_path"])
+    assert get_monthly_committed(str(copied_data_dir), plan.procurement_month, db_path=paths["db_path"]) == plan.budget_plan.total_spent_inr

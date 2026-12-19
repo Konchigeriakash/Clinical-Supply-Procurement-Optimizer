@@ -19,8 +19,8 @@ from cocytus.coordinator.plan import EditHistoryEntry, PlanStatus, SupplyPlan
 from cocytus.coordinator.store import DEFAULT_PLANS_DIR, load_plan, save_plan
 from cocytus.coordinator.verify import verify_plan
 from cocytus.db import (
+    ensure_monthly_policy,
     get_monthly_committed,
-    get_monthly_policy,
     init_db,
     mark_incoming_delivery_received,
     query_incoming_po_stock,
@@ -133,6 +133,7 @@ def _load_dataset_with_runtime_records(
     """Load CSV dataset, apply month/budget settings, and merge incoming approved PO stock."""
     init_db(db_path)
     ds = load_dataset(data_dir)
+    original_cap = ds.config.monthly_budget_inr
     updates: dict[str, Any] = {}
     if procurement_month is not None and procurement_month.strip():
         updates["procurement_month"] = procurement_month.strip()
@@ -145,10 +146,10 @@ def _load_dataset_with_runtime_records(
     db_committed = get_monthly_committed(str(data_dir), active_month, db_path=db_path)
     mb = ds.budget_for_month(active_month)
     csv_committed = mb.committed_budget_inr if mb else 0.0
-    policy = get_monthly_policy(str(data_dir), active_month, db_path=db_path)
-    if policy:
-        cap, csv_committed = policy
-        ds = ds.model_copy(update={"monthly_budgets": [row for row in ds.monthly_budgets if row.month != active_month] + [MonthlyBudgetRecord(month=active_month, allocated_budget_inr=cap, committed_budget_inr=csv_committed)]})
+    cap, csv_committed = ensure_monthly_policy(
+        str(data_dir), active_month, mb.allocated_budget_inr if mb else original_cap, csv_committed, db_path=db_path,
+    )
+    ds = ds.model_copy(update={"monthly_budgets": [row for row in ds.monthly_budgets if row.month != active_month] + [MonthlyBudgetRecord(month=active_month, allocated_budget_inr=cap, committed_budget_inr=csv_committed)]})
     total_committed = round(csv_committed + db_committed, 2)
 
     incoming = query_incoming_po_stock(dataset_dir=str(data_dir), db_path=db_path)
