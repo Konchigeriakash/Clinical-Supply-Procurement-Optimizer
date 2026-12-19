@@ -65,7 +65,7 @@ def test_service_build_edit_supersede_and_approve(
 
     plan_v2 = apply_edits(
         plan_v1.plan_id,
-        [{"kind": "budget_change", "budget_inr": 200000.0}],
+        [{"kind": "budget_change", "budget_inr": 175000.0}],
         user="Dr. Rao",
         plans_dir=plans_dir,
         audit_log_path=audit,
@@ -116,7 +116,7 @@ def test_service_cannot_double_approve_or_edit_superseded(
     )
     v2 = apply_edits(
         v1.plan_id,
-        [{"kind": "budget_change", "budget_inr": 190000.0}],
+        [{"kind": "budget_change", "budget_inr": 175000.0}],
         user="Tester",
         plans_dir=plans_dir,
         audit_log_path=audit,

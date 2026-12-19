@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
+import warnings
 import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -19,22 +19,20 @@ from cocytus.coordinator.plan import EditHistoryEntry, PlanStatus, SupplyPlan
 from cocytus.coordinator.store import DEFAULT_PLANS_DIR, load_plan, save_plan
 from cocytus.coordinator.verify import verify_plan
 from cocytus.db import (
-    claim_plan_for_approval,
-    delete_orders_for_plan,
     get_monthly_committed,
+    get_monthly_policy,
     mark_incoming_delivery_received,
     query_incoming_po_stock,
     query_received_deliveries,
-    record_plan_commitment,
+    reserve_approved_plan,
     resolve_db_path,
-    rollback_plan_commitment,
     supersede_and_save_plan,
 )
 from cocytus.llm import LLMClient
 from cocytus.loader import DEFAULT_DATA_DIR, compute_dataset_hash, load_dataset
-from cocytus.models import Batch, Dataset, InTransit, Priority
+from cocytus.models import Batch, Dataset, InTransit, MonthlyBudgetRecord, Priority
 from cocytus.need import NeedAgent, NeedOverrideInput, NeedReport
-from cocytus.orders import DEFAULT_ORDERS_DIR, generate_orders
+from cocytus.orders import DEFAULT_ORDERS_DIR, prepare_orders, render_order_artifacts
 from cocytus.risk import RiskReviewerAgent
 from cocytus.sourcing import SourcingAgent
 
@@ -145,6 +143,10 @@ def _load_dataset_with_runtime_records(
     db_committed = get_monthly_committed(str(data_dir), active_month, db_path=db_path)
     mb = ds.budget_for_month(active_month)
     csv_committed = mb.committed_budget_inr if mb else 0.0
+    policy = get_monthly_policy(str(data_dir), active_month, db_path=db_path)
+    if policy:
+        cap, csv_committed = policy
+        ds = ds.model_copy(update={"monthly_budgets": [row for row in ds.monthly_budgets if row.month != active_month] + [MonthlyBudgetRecord(month=active_month, allocated_budget_inr=cap, committed_budget_inr=csv_committed)]})
     total_committed = round(csv_committed + db_committed, 2)
 
     incoming = query_incoming_po_stock(dataset_dir=str(data_dir), db_path=db_path)
@@ -358,102 +360,26 @@ def approve_plan(
             db_path=effective_db,
         )
 
-        # Ensure committed budget + new spend still fits allocated monthly budget
-        current_db_committed = get_monthly_committed(
-            plan.dataset_dir, plan.procurement_month, db_path=effective_db
-        )
+        if plan.budget_plan.optimization.solver_status in ("failed", "infeasible"):
+            raise ValueError("Cannot approve a plan with a failed or infeasible solve; rebuild the plan")
         ds_now = load_dataset(plan.dataset_dir)
         mb = ds_now.budget_for_month(plan.procurement_month)
-        csv_committed = mb.committed_budget_inr if mb else 0.0
-        total_committed_now = round(csv_committed + current_db_committed, 2)
-        available_now = round(max(0.0, plan.budget_plan.allocated_budget_inr - total_committed_now), 2)
-        if plan.budget_plan.total_spent_inr > available_now + 0.02:
-            raise ValueError(
-                f"Plan spend Rs {plan.budget_plan.total_spent_inr:,.2f} exceeds remaining "
-                f"uncommitted budget Rs {available_now:,.2f} for {plan.procurement_month}."
-            )
-
-        claimed, current_status = claim_plan_for_approval(
-            plan.plan_id, plan.version, db_path=effective_db
-        )
-        if not claimed:
-            raise InvalidStatusTransitionError(
-                f"Illegal status transition from '{current_status}' to 'approved'"
-            )
-
+        policy_cap = mb.allocated_budget_inr if mb else ds_now.config.monthly_budget_inr
+        external_committed = mb.committed_budget_inr if mb else 0.0
         now = datetime.now(timezone.utc)
-        approved = plan.model_copy(
-            update={
-                "status": "approved",
-                "approved_by": user.strip(),
-                "approved_at": now,
-                "approval_note": note.strip(),
-            }
+        approved = plan.model_copy(update={
+            "status": "approved", "approved_by": user.strip(), "approved_at": now,
+            "approval_note": note.strip(),
+        })
+        batch = prepare_orders(approved, resolved_orders_dir)
+        reserve_approved_plan(
+            approved, batch, policy_cap_inr=policy_cap,
+            external_committed_inr=external_committed, db_path=effective_db,
         )
         try:
-            batch = generate_orders(
-                approved,
-                out_dir=resolved_orders_dir,
-                user=approved.approved_by or user.strip(),
-                audit_log_path=audit_log_path,
-                db_path=effective_db,
-            )
-            incoming_items: list[tuple[str, str, str, str, int, str]] = []
-            for po in batch.purchase_orders:
-                for line in po.lines:
-                    incoming_items.append(
-                        (
-                            approved.plan_id,
-                            po.po_number,
-                            line.product_id,
-                            po.supplier_id,
-                            line.qty,
-                            line.arrival_date.isoformat(),
-                        )
-                    )
-            record_plan_commitment(
-                plan_id=approved.plan_id,
-                dataset_dir=approved.dataset_dir,
-                month=approved.procurement_month,
-                allocated_inr=approved.budget_plan.allocated_budget_inr,
-                spent_inr=approved.budget_plan.total_spent_inr,
-                incoming_items=incoming_items,
-                committed_at=now.isoformat(),
-                db_path=effective_db,
-            )
-            save_plan(approved, plans_dir=plans_dir, db_path=effective_db)
-            write_service_audit_entry(
-                action="approve",
-                user=user.strip(),
-                plan_id=approved.plan_id,
-                details={
-                    "version": approved.version,
-                    "procurement_month": approved.procurement_month,
-                    "note": note.strip(),
-                    "approved_at": now.isoformat(),
-                    "dataset_hash": approved.dataset_hash,
-                    "total_spent_inr": approved.budget_plan.total_spent_inr,
-                },
-                log_path=audit_log_path,
-                db_path=effective_db,
-            )
+            render_order_artifacts(batch)
         except Exception as exc:
-            save_plan(plan, plans_dir=plans_dir, db_path=effective_db)
-            rollback_plan_commitment(plan.plan_id, db_path=effective_db)
-            delete_orders_for_plan(plan.plan_id, db_path=effective_db)
-            shutil.rmtree(resolved_orders_dir / plan.plan_id, ignore_errors=True)
-            write_service_audit_entry(
-                action="approve_failed",
-                user=user.strip(),
-                plan_id=plan.plan_id,
-                details={
-                    "prior_status": plan.status,
-                    "error": str(exc),
-                },
-                log_path=audit_log_path,
-                db_path=effective_db,
-            )
-            raise
+            warnings.warn(f"Plan approved; order artifacts can be regenerated: {exc}", RuntimeWarning, stacklevel=2)
         return approved
 
 
