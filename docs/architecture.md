@@ -91,37 +91,29 @@ stateDiagram-v2
 
 ---
 
-## Atomic Approval, Rollback & Closed-Loop Receiving
+## Atomic approval and receipt stock loop
 
 ```mermaid
 sequenceDiagram
-    actor Officer as Procurement Officer
-    participant UI as 3-Step Web UI
-    participant API as FastAPI + Services
-    participant DB as SQLite (runtime/cocytus.db)
-    participant PO as Order Tool (Zero-Network)
-
-    Officer->>UI: Click "Approve & Create Order Slips"
-    UI->>API: POST /api/plan/{plan_id}/approve
-    API->>API: Verify SHA-256 dataset hash (409 StaleDataError if changed)
-    API->>DB: BEGIN IMMEDIATE claim_plan_for_approval()
-    API->>PO: Generate CSV & ReportLab PDF ("SIMULATED, NOT SENT")
-    alt PO generation succeeds
-        API->>DB: Commit monthly_ledger, committed_plans & dataset-scoped incoming_po_stock
-        API-->>UI: 200 OK (status = approved + CSV/PDF links)
-    else Any failure during PO generation
-        API->>DB: Restore prior status + rollback commitment & order rows
-        API-->>UI: Error + audit log ("approve_failed")
-    end
-
-    Officer->>UI: Boxes arrive -> Click "Mark Arrived"
-    UI->>API: POST /api/deliveries/receive
-    API->>DB: Move row from incoming_po_stock -> received_deliveries (on_time flag)
-    API-->>UI: 200 OK (Updated Incoming & Received Logs)
+    actor Officer
+    participant API as FastAPI + services
+    participant DB as SQLite
+    participant Export as Simulated exports
+    Officer->>API: Approve plan
+    API->>API: Verify dataset hash and solver status
+    API->>DB: BEGIN IMMEDIATE
+    API->>DB: Check stored monthly cap and reserve budget
+    API->>DB: Commit approved plan, orders, incoming stock and audit
+    API->>Export: Materialize regenerable PDF and CSV
+    Officer->>API: Record quantity, arrival and expiry
+    API->>DB: Atomically append batch receipt and reduce remaining quantity
+    API-->>Officer: Receipt and outstanding balance
 ```
 
----
+Unsuccessful reservations leave the plan unapproved. Artifact failure after commit does not release the reservation. Received stock is expiry-aware and planning-date scoped. See [design decisions](DESIGN_DECISIONS.md).
 
+---
+ 
 ## Risk Rules & Plain-English Decision Badges
 
 | Risk Code | Plain-English UI Badge | Severity | Trigger |

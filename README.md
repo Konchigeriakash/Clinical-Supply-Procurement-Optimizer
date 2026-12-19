@@ -4,9 +4,17 @@
 
 A Python application that helps a clinic plan medicine procurement under a limited budget. Cocytus forecasts demand, accounts for expiry dates and incoming inventory, selects eligible suppliers, optimizes purchasing, and presents decisions for human approval.
 
-**[Technical architecture](docs/architecture.md) · [Agent walkthrough](walkthrough/) · [Dataset sources](data/real_world_clinical/SOURCES.md) · [Tests](tests/)**
+**[Architecture](docs/architecture.md) · [Design decisions](docs/DESIGN_DECISIONS.md) · [Forecast backtest](docs/FORECAST_BACKTEST.md) · [Performance](docs/PERFORMANCE.md) · [Interview preparation](docs/INTERVIEW_PREP.md)**
 
-This is a procurement planning prototype. Purchase orders are simulated and never sent to suppliers. It is intended for demonstration and development.
+[Scaling](docs/SCALING.md) · [Dataset sources](data/real_world_clinical/SOURCES.md) · [Agent walkthrough](walkthrough/)
+
+This is a local-only procurement planning prototype, with no authentication system. Purchase orders are simulated and never sent to suppliers. It is intended for demonstration and development, with no public hosted deployment.
+
+## Local application preview
+
+![Cocytus local dashboard](docs/images/demo.jpg)
+
+Captured in the running Docker demo during [CI verification](https://github.com/Konchigeriakash/Cocytus/actions/runs/50464166305).
 
 ## Why this project matters
 
@@ -24,16 +32,26 @@ Cocytus separates these decisions into five deterministic modules and uses the H
 | --- | --- |
 | Need estimation | Moving-average demand, safety stock, first-expiry-first-out (FEFO) batch simulation and need-by deadlines |
 | Supplier sourcing | Eligibility checks, minimum order quantities, pack rounding, reliability and arrival dates |
-| Budget optimization | Five-stage lexicographic MILP across critical, essential and routine fulfillment, cost and tie-breaking |
+| Budget optimization | Bounded five-stage lexicographic MILP across priority tiers, cost and tie-breaking, with explicit stage results and truthful solve status |
 | Risk review | Read-only rules surface shortages, late deliveries, expiry and price risks |
-| Human approval | Editable plans, version supersession, dataset freshness checks and transactional approval |
-| Receiving | Simulated PDF/CSV purchase orders, incoming stock and recorded deliveries |
+| Human approval | Editable plans, version supersession, dataset freshness checks and a stored dataset/month budget cap reserved atomically |
+| Receiving | Partial batch receipts with actual expiry, remaining quantities and expiry-aware on-hand stock |
 
 The web UI takes the user through **Overview → Needs Your Decision → Orders & Receiving**. Plans, audit events and delivery records are stored locally in SQLite.
 
 ## Run the demo
 
-Python 3.11 or newer is required. The default dataset contains 20 products, 8 suppliers and 80 quotes. A second dataset derived from public pharmacy and procurement sources is also included.
+With Docker Compose v2, start the local demo from the repository root:
+
+```bash
+docker compose up --build --wait
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The runtime volume persists the SQLite database and generated files. Stop it with `docker compose down`. See [DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+### Manual setup
+
+Python 3.11–3.13 is supported by the locked CI matrix. The default dataset contains 20 products, 8 suppliers and 80 quotes. A second dataset derived from public pharmacy and procurement sources is also included.
 
 ```bash
 git clone https://github.com/Konchigeriakash/Cocytus.git
@@ -44,7 +62,8 @@ python -m venv .venv
 Activate the environment with `.venv\Scripts\activate` on Windows (Command Prompt) or `source .venv/bin/activate` on macOS/Linux, then:
 
 ```bash
-python -m pip install -e .
+python -m pip install -r requirements.lock
+python -m pip install --no-deps --no-build-isolation -e .
 python -m cocytus.api --host 127.0.0.1 --port 8000 --open
 ```
 
@@ -52,7 +71,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Windows users can also doub
 
 1. Select the default supply list and a budget.
 2. Run the planner and review any flagged decisions.
-3. Approve the plan to generate simulated purchase orders, then mark a delivery as received.
+3. Approve the plan to generate simulated purchase orders, then record a full or partial delivery with the actual batch expiry date.
 
 Run the same workflow through the CLI:
 
@@ -63,11 +82,34 @@ cocytus approve <PLAN_ID> --user demo --note "Demo approval"
 cocytus orders <PLAN_ID> --out-dir runtime/orders --user demo
 ```
 
-## Engineering and validation
+## Architecture and stack
 
-- Python 3.11+, FastAPI, Pydantic, NumPy, pandas, SciPy/HiGHS, SQLite, ReportLab and vanilla JavaScript.
-- The solver locks the optimal result of each priority stage before optimizing the next. See the [budget engine](src/cocytus/budget/engine.py).
-- Approval checks dataset freshness and uses a SQLite write transaction for the order lifecycle. See [services.py](src/cocytus/services.py).
+```mermaid
+flowchart LR
+    W[Web UI / CLI] --> A[FastAPI / service layer]
+    CSV[CSV dataset] --> N[Need forecast and FEFO]
+    N --> S[Supplier eligibility]
+    S --> M[Bounded SciPy HiGHS MILP]
+    M --> R[Risk rules]
+    R --> H[Human approval]
+    A --> N
+    H --> DB[(SQLite)]
+    DB --> PO[Simulated purchase order exports]
+    DB --> N
+```
+
+| Stack | Reason |
+| --- | --- |
+| Python, NumPy, SciPy/HiGHS | Implements deterministic demand arithmetic and constrained integer optimization |
+| FastAPI, Pydantic | Validated local API and typed request/report models |
+| SQLite | Embedded transactional budget, plan and receipt state |
+| pandas, CSV | Local dataset ingestion and reproducibility |
+| ReportLab, vanilla JS | Simulated PDF exports and a lightweight browser workflow |
+| Docker, pytest, Ruff | Repeatable demo and automated verification |
+
+## Engineering and validation
+- The solver locks each proven optimum before advancing, records incomplete stages honestly, and enforces a total time limit. See the [budget engine](src/cocytus/budget/engine.py).
+- Approval checks dataset freshness and commits the stored monthly budget reservation, approved plan, order index and incoming stock in one SQLite write transaction. See [services.py](src/cocytus/services.py).
 - The [default data](data/) and [alternative dataset documentation](data/real_world_clinical/SOURCES.md) make the example reproducible.
 
 <p align="center">
@@ -76,15 +118,36 @@ cocytus orders <PLAN_ID> --out-dir runtime/orders --user demo
 
 The recorded default-data experiment reaches 100% critical-item coverage with a ₹180,000 budget. Results depend on the supplied dataset and planning assumptions. See the [technical architecture](docs/architecture.md) for the full example and solver stages.
 
+## Measured results
+
+- Canonical SMA WAPE **2.01%** versus naive **2.33%** over 100 rolling-origin forecasts.
+- Derived clinical sample SMA WAPE **19.76%** versus naive **21.34%** over 125 forecasts.
+- Dataset-scoped incoming stock query median **9.056 → 2.501 ms** on a synthetic 100,000-row SQLite dataset.
+
+[Forecast methodology](docs/FORECAST_BACKTEST.md) · [Performance methodology](docs/PERFORMANCE.md). These experiments are development measurements, not clinical accuracy or production capacity guarantees.
+
+## API overview
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | /api/health, /api/config | Local readiness and budget policy |
+| POST | /api/needs, /api/run | Need preview and procurement plan |
+| POST | /api/plan/{id}/override | Edit and recalculate scenario |
+| POST | /api/plan/{id}/approve, /reject | Human decision |
+| GET | /api/plans, /api/plan/{id}/orders | Read saved plans and simulated order index |
+| GET | /api/plan/{id}/orders/{po}/{fmt} | Read-only regenerated PDF/CSV download |
+| GET, POST | /api/deliveries, /api/deliveries/receive | View and record partial expiry-dated receipts |
+
 ## Tests
 
 ```bash
-python -m pip install -e ".[dev]"
+python -m pip install -r requirements.lock
+python -m pip install --no-deps --no-build-isolation -e .
 ruff check src tests
 pytest -v
 ```
 
-GitHub Actions runs lint and pytest across Python 3.11, 3.12 and 3.13. The [recorded CI run](https://github.com/Konchigeriakash/Cocytus/actions/runs/50382834615) passed all three jobs, with 40 tests passing on Python 3.12. Tests cover API behavior, input validation, forecasting, sourcing, optimization, risk checks and the plan/approval/order lifecycle.
+GitHub Actions runs lint, regression tests, the forecast backtest and the Docker smoke test. All four high-severity regression specifications are active tests, with their expected-failure markers removed.
 
 ## Repository layout
 
@@ -98,3 +161,4 @@ docs/           System architecture and behavior
 ```
 
 The application creates local runtime databases, generated orders and audit logs on demand. The source repository contains the inputs, code, and documentation needed to reproduce the demonstration.
+

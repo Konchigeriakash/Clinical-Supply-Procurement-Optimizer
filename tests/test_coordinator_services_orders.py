@@ -65,7 +65,7 @@ def test_service_build_edit_supersede_and_approve(
 
     plan_v2 = apply_edits(
         plan_v1.plan_id,
-        [{"kind": "budget_change", "budget_inr": 200000.0}],
+        [{"kind": "budget_change", "budget_inr": 175000.0}],
         user="Dr. Rao",
         plans_dir=plans_dir,
         audit_log_path=audit,
@@ -116,7 +116,7 @@ def test_service_cannot_double_approve_or_edit_superseded(
     )
     v2 = apply_edits(
         v1.plan_id,
-        [{"kind": "budget_change", "budget_inr": 190000.0}],
+        [{"kind": "budget_change", "budget_inr": 175000.0}],
         user="Tester",
         plans_dir=plans_dir,
         audit_log_path=audit,
@@ -260,11 +260,13 @@ def test_service_mark_delivery_received(copied_data_dir: Path, tmp_path: Path) -
         supplier_id=str(first["supplier_id"]),
         received_qty=int(first["qty"]),
         actual_arrival_date=expected_dt - timedelta(days=1),
+        expiry_date=expected_dt + timedelta(days=365),
         user="Receiving Clerk",
         audit_log_path=audit,
         db_path=db_path,
     )
     assert rec["on_time"] is True
+    assert rec["remaining_qty"] == 0
     assert len(query_received_deliveries(dataset_dir=str(copied_data_dir), db_path=db_path)) == 1
 
 

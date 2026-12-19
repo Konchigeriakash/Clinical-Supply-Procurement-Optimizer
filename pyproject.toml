@@ -28,7 +28,13 @@ llm = [
     "anthropic>=0.40",
 ]
 
+ingestion = [
+    "openpyxl==3.1.5",
+    "pdfplumber==0.11.8",
+]
+
 [project.scripts]
+
 cocytus = "cocytus.cli:main"
 cocytus-api = "cocytus.api:main"
 

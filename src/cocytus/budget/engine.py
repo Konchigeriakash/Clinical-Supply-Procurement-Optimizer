@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -16,12 +17,16 @@ from cocytus.budget.schemas import (
     LineStatus,
     OptimizationSummary,
     PlanAllocation,
+    SolverStageResult,
+    SolverStatus,
     SupplierDecision,
     UnmetNeedEntry,
 )
 from cocytus.models import Dataset, Priority
 from cocytus.need.schemas import NeedReport
 from cocytus.sourcing.schemas import QuoteEvaluation, SourcingResult
+
+SOLVER_TIME_LIMIT_SECONDS = 30.0
 
 _TIER_RANK: dict[Priority, int] = {
     "critical": 0,
@@ -63,7 +68,7 @@ def _solve_milp_stages(
     needs_by_pid: dict[str, NeedReport],
     candidates_by_pid: dict[str, list[tuple[QuoteEvaluation, bool]]],
     available_budget: float,
-) -> tuple[dict[tuple[str, str], int], dict[str, int], int, str]:
+) -> tuple[dict[tuple[str, str], int], dict[str, int], int, str, SolverStatus, list[SolverStageResult]]:
     """Solve the 5-stage lexicographic MILP and return (ordered_qty_map, fulfilled_map, stages, note)."""
     active_pids = sorted(
         pid for pid, cands in candidates_by_pid.items() if needs_by_pid[pid].net_need > 0 and cands
@@ -71,7 +76,7 @@ def _solve_milp_stages(
     if not active_pids or available_budget <= 1e-9:
         return {}, {pid: 0 for pid in needs_by_pid}, 0, (
             "Zero available budget" if available_budget <= 1e-9 else "No eligible quotations"
-        )
+        ), "optimal", []
 
     # Index variables deterministically:
     # For each active product p: f_p (fulfilled integer units)
@@ -112,7 +117,7 @@ def _solve_milp_stages(
             qvars_by_pid[pid].append(qv)
 
     if not quote_vars:
-        return {}, {pid: 0 for pid in needs_by_pid}, 0, "No feasible MOQ/capacity combinations"
+        return {}, {pid: 0 for pid in needs_by_pid}, 0, "No available MOQ/capacity combinations", "optimal", []
 
     lb = np.zeros(var_count, dtype=float)
     ub = np.zeros(var_count, dtype=float)
@@ -181,28 +186,59 @@ def _solve_milp_stages(
             budget_coeffs[qv.y_idx] = qv.eval_row.additional_cost_inr
     add_row(budget_coeffs, -np.inf, float(available_budget))
 
-    def run_stage(c_obj: np.ndarray) -> np.ndarray | None:
+    stage_results: list[SolverStageResult] = []
+    deadline = time.monotonic() + SOLVER_TIME_LIMIT_SECONDS
+
+    def run_stage(name: str, c_obj: np.ndarray) -> tuple[np.ndarray | None, SolverStatus]:
         A = csc_matrix(
             (coo_vals, (coo_rows, coo_cols)),
             shape=(len(row_lb), var_count),
             dtype=float,
         )
         constraints = LinearConstraint(A, np.array(row_lb), np.array(row_ub))
-        res = milp(
-            c=c_obj,
-            integrality=integrality,
-            bounds=bounds,
-            constraints=constraints,
-            options={"mip_rel_gap": 0.0, "presolve": True},
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            stage_results.append(SolverStageResult(stage=name, status="failed", message="Time limit reached"))
+            return None, "failed"
+        try:
+            res = milp(
+                c=c_obj, integrality=integrality, bounds=bounds, constraints=constraints,
+                options={"mip_rel_gap": 0.0, "presolve": True, "time_limit": remaining},
+            )
+        except Exception as exc:
+            stage_results.append(SolverStageResult(stage=name, status="failed", message=str(exc)))
+            return None, "failed"
+        candidate = getattr(res, "x", None)
+        feasible = False
+        if candidate is not None and len(candidate) == var_count and np.all(np.isfinite(candidate)):
+            rounded = np.rint(candidate)
+            values = A @ rounded
+            feasible = bool(
+                np.max(np.abs(candidate - rounded)) <= 1e-5
+                and np.all(rounded >= lb - 1e-6) and np.all(rounded <= ub + 1e-6)
+                and np.all(values >= np.array(row_lb) - 1e-5)
+                and np.all(values <= np.array(row_ub) + 1e-5)
+            )
+            if feasible:
+                candidate = rounded
+        code = getattr(res, "status", None)
+        status: SolverStatus = (
+            "optimal" if code == 0 and feasible else
+            "feasible-with-gap" if feasible else
+            "infeasible" if code == 2 else "failed"
         )
-        if res.success and res.x is not None:
-            return res.x
-        return None
+        gap = getattr(res, "mip_gap", None)
+        stage_results.append(SolverStageResult(
+            stage=name, status=status, message=str(getattr(res, "message", "")),
+            objective=float(np.dot(c_obj, candidate)) if feasible else None,
+            mip_gap=float(gap) if gap is not None and np.isfinite(gap) else None,
+        ))
+        return candidate if feasible else None, status
 
     last_x: np.ndarray | None = None
     stages_solved = 0
+    solver_status: SolverStatus = "optimal"
 
-    # Stages 1-3: Maximize normalized fulfillment by clinical priority tier
     for tier in ("critical", "essential", "routine"):
         tier_pids = [pid for pid in active_pids if needs_by_pid[pid].tier == tier and qvars_by_pid[pid]]
         if not tier_pids:
@@ -210,47 +246,52 @@ def _solve_milp_stages(
         c_tier = np.zeros(var_count, dtype=float)
         for pid in tier_pids:
             c_tier[f_idx[pid]] = -1.0 / float(needs_by_pid[pid].net_need)
-        sol = run_stage(c_tier)
-        if sol is None:
+        sol, status = run_stage(tier, c_tier)
+        if sol is not None:
+            last_x = sol
+        if status != "optimal":
+            solver_status = "feasible-with-gap" if last_x is not None else status
             break
-        last_x = sol
         stages_solved += 1
-        achieved = sum(
-            round(sol[f_idx[pid]]) / float(needs_by_pid[pid].net_need) for pid in tier_pids
-        )
-        lock_coeffs = {
-            f_idx[pid]: 1.0 / float(needs_by_pid[pid].net_need) for pid in tier_pids
-        }
+        achieved = sum(round(sol[f_idx[pid]]) / float(needs_by_pid[pid].net_need) for pid in tier_pids)
+        lock_coeffs = {f_idx[pid]: 1.0 / float(needs_by_pid[pid].net_need) for pid in tier_pids}
         add_row(lock_coeffs, max(0.0, achieved - 1e-6), np.inf)
 
-    # Stage 4: Minimize total procurement expenditure for achieved fulfillment
-    c_cost = np.zeros(var_count, dtype=float)
-    for qv in quote_vars:
-        c_cost[qv.k_idx] = qv.eval_row.unit_price_inr * qv.pack_size
-        c_cost[qv.y_idx] = qv.eval_row.additional_cost_inr
-    sol_cost = run_stage(c_cost)
-    if sol_cost is not None:
-        last_x = sol_cost
-        stages_solved += 1
-        min_cost = float(np.dot(c_cost, sol_cost))
-        add_row(budget_coeffs, -np.inf, min_cost + 1e-4)
-
-        # Stage 5: Prefer higher reliability, earlier arrival, and deterministic supplier tie-break
-        c_tie = np.zeros(var_count, dtype=float)
-        for rank_i, qv in enumerate(quote_vars):
-            need_qty = float(qv.need.net_need)
-            rel_pen = (100.0 - qv.eval_row.reliability_pct) * 10.0
-            day_pen = float(qv.eval_row.total_days) * 0.1
-            id_pen = (rank_i + 1) * 1e-4
-            c_tie[qv.k_idx] = (rel_pen + day_pen + id_pen) * (qv.pack_size / need_qty)
-            c_tie[qv.y_idx] = (rel_pen + day_pen + id_pen) * 1e-2
-        sol_tie = run_stage(c_tie)
-        if sol_tie is not None:
-            last_x = sol_tie
+    if solver_status == "optimal":
+        c_cost = np.zeros(var_count, dtype=float)
+        for qv in quote_vars:
+            c_cost[qv.k_idx] = qv.eval_row.unit_price_inr * qv.pack_size
+            c_cost[qv.y_idx] = qv.eval_row.additional_cost_inr
+        sol_cost, status = run_stage("cost", c_cost)
+        if sol_cost is not None:
+            last_x = sol_cost
+        if status != "optimal":
+            solver_status = "feasible-with-gap" if last_x is not None else status
+        else:
             stages_solved += 1
+            min_cost = float(np.dot(c_cost, sol_cost))
+            add_row(budget_coeffs, -np.inf, min_cost + 1e-4)
+            c_tie = np.zeros(var_count, dtype=float)
+            for rank_i, qv in enumerate(quote_vars):
+                need_qty = float(qv.need.net_need)
+                rel_pen = (100.0 - qv.eval_row.reliability_pct) * 10.0
+                day_pen = float(qv.eval_row.total_days) * 0.1
+                id_pen = (rank_i + 1) * 1e-4
+                c_tie[qv.k_idx] = (rel_pen + day_pen + id_pen) * (qv.pack_size / need_qty)
+                c_tie[qv.y_idx] = (rel_pen + day_pen + id_pen) * 1e-2
+            sol_tie, status = run_stage("tie_break", c_tie)
+            if sol_tie is not None:
+                last_x = sol_tie
+            if status == "optimal":
+                stages_solved += 1
+            else:
+                solver_status = "feasible-with-gap" if last_x is not None else status
 
+    note = "Optimal MILP solution found" if solver_status == "optimal" else (
+        f"Solve {solver_status}: stopped at {stage_results[-1].stage}"
+    )
     if last_x is None:
-        return {}, {pid: 0 for pid in needs_by_pid}, stages_solved, "MILP solver returned no feasible solution"
+        return {}, {pid: 0 for pid in needs_by_pid}, stages_solved, note, solver_status, stage_results
 
     ordered_qty: dict[tuple[str, str], int] = {}
     fulfilled_map: dict[str, int] = {pid: 0 for pid in needs_by_pid}
@@ -262,7 +303,7 @@ def _solve_milp_stages(
         if y_val >= 1 and packs > 0:
             ordered_qty[(qv.product_id, qv.eval_row.supplier_id)] = packs * qv.pack_size
 
-    return ordered_qty, fulfilled_map, stages_solved, "Optimal MILP solution found"
+    return ordered_qty, fulfilled_map, stages_solved, note, solver_status, stage_results
 
 
 def _build_supplier_decisions(
@@ -429,7 +470,7 @@ def allocate_budget(
             approved_map.get(pid, set()),
         )
 
-    ordered_qty, fulfilled_map, stages_solved, solver_note = _solve_milp_stages(
+    ordered_qty, fulfilled_map, stages_solved, solver_note, solver_status, stage_results = _solve_milp_stages(
         needs_by_pid=need_map,
         candidates_by_pid=candidates_by_pid,
         available_budget=available_budget,
@@ -587,6 +628,8 @@ def allocate_budget(
     opt_summary = OptimizationSummary(
         solver="scipy.optimize.milp (HiGHS)",
         stages_solved=stages_solved,
+        solver_status=solver_status,
+        stage_results=stage_results,
         critical_fulfilled_pct=_tier_fulfilment_pct(line_items, "critical"),
         essential_fulfilled_pct=_tier_fulfilment_pct(line_items, "essential"),
         routine_fulfilled_pct=_tier_fulfilment_pct(line_items, "routine"),

@@ -1,0 +1,30 @@
+# Incoming stock query performance
+
+## Bottleneck and change
+
+Incoming stock is loaded by dataset and sorted by arrival date and PO number. The original SQLite plan scanned the complete incoming table and built a temporary B-tree for ordering. An [initial baseline](https://github.com/Konchigeriakash/Cocytus/actions/runs/50463590276) measured a median 5.744 ms on 100,000 synthetic rows.
+
+The index `idx_incoming_dataset_arrival(dataset_dir, arrival_date, po_number)` matches both the filter and ordering, preserving result rows. It adds storage and write maintenance.
+
+## Measured comparison
+
+[Same-run CI evidence](https://github.com/Konchigeriakash/Cocytus/actions/runs/50463726266). Both versions used the same Ubuntu runner, Python 3.11, freshly seeded temporary SQLite databases and 100 datasets with 1,000 incoming rows each. Five warm-up queries preceded 30 sequential measurements of the actual repository function.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Median (ms) | 9.056 | 2.501 |
+| p95 (ms) | 9.533 | 2.612 |
+| Returned rows | 1,000 | 1,000 |
+| Query plan | Full scan + temporary sort | Dataset index search |
+
+Median latency improved approximately 3.6× on this single synthetic workload. The explain plan confirms the query no longer needs a blocking sort. This benchmark excludes network, UI and solver computation; it does not establish clinic-scale throughput.
+
+Reproduce from the locked Python environment:
+
+```bash
+python scripts/benchmark_incoming.py
+```
+
+The benchmark writes only to a temporary disposable database. The [workflow](../.github/workflows/performance.yml) compares the pinned pre-index source and the candidate on one runner.
+
+See [FORECAST_BACKTEST.md](FORECAST_BACKTEST.md) for the measured forecast quality experiment; it is separate from query latency.

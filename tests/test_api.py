@@ -67,7 +67,7 @@ def test_api_run_override_approve_orders_and_receive(
         f"/api/plan/{plan_id}/override",
         json={
             "user": "Dr. Rao",
-            "edits": [{"kind": "budget_change", "budget_inr": 195000.0}],
+            "edits": [{"kind": "budget_change", "budget_inr": 175000.0}],
         },
     )
     assert override_resp.status_code == 200
@@ -94,6 +94,18 @@ def test_api_run_override_approve_orders_and_receive(
     assert pdf_dl.status_code == 200
     assert pdf_dl.content.startswith(b"%PDF-")
 
+    # Missing artifacts are regenerated in memory, never written by GET.
+    for path in (tmp_path / "orders" / edited_id).iterdir():
+        path.unlink()
+    db_before = (tmp_path / "cocytus.db").read_bytes()
+    audit_before = (tmp_path / "audit.jsonl").read_bytes()
+    assert client.get(f"/api/plan/{edited_id}/orders").status_code == 200
+    assert client.get(orders[0]["csv_url"]).status_code == 200
+    assert client.get(orders[0]["pdf_url"]).status_code == 200
+    assert list((tmp_path / "orders" / edited_id).iterdir()) == []
+    assert (tmp_path / "cocytus.db").read_bytes() == db_before
+    assert (tmp_path / "audit.jsonl").read_bytes() == audit_before
+
     deliveries_resp = client.get("/api/deliveries", params={"dataset_dir": str(copied_data_dir)})
     assert deliveries_resp.status_code == 200
     incoming = deliveries_resp.json()["incoming"]
@@ -108,6 +120,7 @@ def test_api_run_override_approve_orders_and_receive(
             "supplier_id": first_item["supplier_id"],
             "received_qty": first_item["qty"],
             "actual_arrival_date": first_item["arrival_date"],
+            "expiry_date": "2028-01-01",
             "user": "Store Keeper",
         },
     )
@@ -185,3 +198,14 @@ def test_api_serves_frontend_and_favicon(
 
     fav = client.get("/favicon.ico")
     assert fav.status_code == 204
+
+
+def test_streaming_body_limit(copied_data_dir: Path, tmp_path: Path) -> None:
+    client = _make_client(copied_data_dir, tmp_path)
+
+    def chunks():
+        for _ in range(9):
+            yield b"x" * (64 * 1024)
+
+    response = client.post("/api/run", content=chunks(), headers={"Content-Type": "application/json"})
+    assert response.status_code == 413

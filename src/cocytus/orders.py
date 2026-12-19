@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import html
+import io
 import os
 import re
 import shutil
@@ -112,10 +113,10 @@ def _draw_simulated_banner(canv: canvas.Canvas, doc: SimpleDocTemplate) -> None:
     canv.restoreState()
 
 
-def _write_po_pdf(po: SimulatedPO, pdf_path: Path) -> None:
+def _write_po_pdf(po: SimulatedPO, pdf_path: Path | io.BytesIO) -> None:
     styles = getSampleStyleSheet()
     doc = SimpleDocTemplate(
-        str(pdf_path),
+        str(pdf_path) if isinstance(pdf_path, Path) else pdf_path,
         pagesize=letter,
         topMargin=0.75 * inch,
         bottomMargin=0.75 * inch,
@@ -180,48 +181,63 @@ def _write_po_pdf(po: SimulatedPO, pdf_path: Path) -> None:
 
 def _write_po_csv(po: SimulatedPO, csv_path: Path) -> None:
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
+        _write_po_csv_rows(po, handle)
+
+
+def _write_po_csv_rows(po: SimulatedPO, handle) -> None:
+    writer = csv.writer(handle)
+    writer.writerow(
+        [
+            SIMULATION_STAMP,
+            _csv_safe(po.po_number),
+            _csv_safe(po.supplier_id),
+            _csv_safe(po.plan_id),
+        ]
+    )
+    writer.writerow(
+        [
+            "po_number",
+            "simulation_status",
+            "plan_id",
+            "supplier_id",
+            "product_id",
+            "product_name",
+            "qty",
+            "unit_price_inr",
+            "additional_cost_inr",
+            "cost_inr",
+            "arrival_date",
+            "is_late_approved",
+        ]
+    )
+    for line in po.lines:
         writer.writerow(
             [
-                SIMULATION_STAMP,
                 _csv_safe(po.po_number),
-                _csv_safe(po.supplier_id),
+                SIMULATION_STAMP,
                 _csv_safe(po.plan_id),
+                _csv_safe(po.supplier_id),
+                _csv_safe(line.product_id),
+                _csv_safe(line.product_name),
+                line.qty,
+                f"{line.unit_price_inr:.2f}",
+                f"{line.additional_cost_inr:.2f}",
+                f"{line.cost_inr:.2f}",
+                line.arrival_date.isoformat(),
+                str(line.is_late_approved).upper(),
             ]
         )
-        writer.writerow(
-            [
-                "po_number",
-                "simulation_status",
-                "plan_id",
-                "supplier_id",
-                "product_id",
-                "product_name",
-                "qty",
-                "unit_price_inr",
-                "additional_cost_inr",
-                "cost_inr",
-                "arrival_date",
-                "is_late_approved",
-            ]
-        )
-        for line in po.lines:
-            writer.writerow(
-                [
-                    _csv_safe(po.po_number),
-                    SIMULATION_STAMP,
-                    _csv_safe(po.plan_id),
-                    _csv_safe(po.supplier_id),
-                    _csv_safe(line.product_id),
-                    _csv_safe(line.product_name),
-                    line.qty,
-                    f"{line.unit_price_inr:.2f}",
-                    f"{line.additional_cost_inr:.2f}",
-                    f"{line.cost_inr:.2f}",
-                    line.arrival_date.isoformat(),
-                    str(line.is_late_approved).upper(),
-                ]
-            )
+
+
+def render_order_bytes(po: SimulatedPO, fmt: Literal["csv", "pdf"]) -> bytes:
+    """Regenerate an order in memory, without filesystem or database changes."""
+    if fmt == "csv":
+        output = io.StringIO(newline="")
+        _write_po_csv_rows(po, output)
+        return output.getvalue().encode("utf-8")
+    output_pdf = io.BytesIO()
+    _write_po_pdf(po, output_pdf)
+    return output_pdf.getvalue()
 
 
 def _resolve_orders_db(
@@ -237,22 +253,10 @@ def _resolve_orders_db(
     return Path(out_dir) / "cocytus.db"
 
 
-def generate_orders(
-    plan: SupplyPlan,
-    out_dir: str | Path = DEFAULT_ORDERS_DIR,
-    *,
-    user: str = "system",
-    audit_log_path: str | Path = DEFAULT_AUDIT_LOG_PATH,
-    db_path: str | Path | None = None,
-) -> GeneratedOrderBatch:
-    """Write simulated per-supplier CSV/PDF POs and a combined CSV for an APPROVED plan."""
+def prepare_orders(plan: SupplyPlan, out_dir: str | Path = DEFAULT_ORDERS_DIR) -> GeneratedOrderBatch:
+    """Build regenerable purchase order descriptors without writing files or database state."""
     if plan.status != "approved":
-        raise OrderNotAllowedError(
-            f"Orders can only be generated for an 'approved' plan (got status='{plan.status}')."
-        )
-
-    target_db = _resolve_orders_db(out_dir, db_path)
-
+        raise OrderNotAllowedError(f"Orders require an approved plan (got {plan.status}).")
     by_supplier: dict[str, list[OrderLine]] = {}
     for line in plan.lines:
         for alloc in line.allocations:
@@ -272,39 +276,49 @@ def generate_orders(
             )
 
     plan_out_dir = Path(out_dir) / plan.plan_id
-    plan_out_dir.mkdir(parents=True, exist_ok=True)
-
     orders: list[SimulatedPO] = []
     used_slugs: set[str] = set()
+    for supplier_id in sorted(by_supplier):
+        sup_lines = by_supplier[supplier_id]
+        safe_sup = _sanitize_po_slug(supplier_id, used_slugs)
+        po_number = f"PO-{plan.plan_id[:8]}-{safe_sup}"
+        csv_path = plan_out_dir / f"{po_number}.csv"
+        pdf_path = plan_out_dir / f"{po_number}.pdf"
+        total_inr = round(sum(ln.cost_inr for ln in sup_lines), 2)
+
+        po = SimulatedPO(
+            po_number=po_number,
+            plan_id=plan.plan_id,
+            supplier_id=supplier_id,
+            simulation_status=SIMULATION_STAMP,
+            order_date=plan.config.planning_date,
+            expected_arrival_date=max(ln.arrival_date for ln in sup_lines),
+            lines=sup_lines,
+            total_inr=total_inr,
+            csv_path=str(csv_path),
+            pdf_path=str(pdf_path),
+        )
+        orders.append(po)
+
+    return GeneratedOrderBatch(
+        plan_id=plan.plan_id, simulation_status=SIMULATION_STAMP, output_dir=str(plan_out_dir),
+        combined_csv_path=str(plan_out_dir / "purchase_orders.csv"),
+        purchase_orders=orders, grand_total_inr=round(sum(po.total_inr for po in orders), 2),
+    )
+
+
+def render_order_artifacts(batch: GeneratedOrderBatch) -> None:
+    """Materialize files from descriptors. SQLite remains authoritative."""
+    plan_out_dir = Path(batch.output_dir)
+    plan_out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        for supplier_id in sorted(by_supplier):
-            sup_lines = by_supplier[supplier_id]
-            safe_sup = _sanitize_po_slug(supplier_id, used_slugs)
-            po_number = f"PO-{plan.plan_id[:8]}-{safe_sup}"
-            csv_path = plan_out_dir / f"{po_number}.csv"
-            pdf_path = plan_out_dir / f"{po_number}.pdf"
-            total_inr = round(sum(ln.cost_inr for ln in sup_lines), 2)
-
-            po = SimulatedPO(
-                po_number=po_number,
-                plan_id=plan.plan_id,
-                supplier_id=supplier_id,
-                simulation_status=SIMULATION_STAMP,
-                order_date=plan.config.planning_date,
-                expected_arrival_date=max(ln.arrival_date for ln in sup_lines),
-                lines=sup_lines,
-                total_inr=total_inr,
-                csv_path=str(csv_path),
-                pdf_path=str(pdf_path),
-            )
-            _write_po_csv(po, csv_path)
-            _write_po_pdf(po, pdf_path)
-            orders.append(po)
-
-        combined_csv_path = plan_out_dir / "purchase_orders.csv"
+        for po in batch.purchase_orders:
+            _write_po_csv(po, Path(po.csv_path))
+            _write_po_pdf(po, Path(po.pdf_path))
+        combined_csv_path = Path(batch.combined_csv_path)
         with combined_csv_path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
-            writer.writerow([SIMULATION_STAMP, f"PLAN-{plan.plan_id[:8]}", f"PO_COUNT={len(orders)}"])
+            writer.writerow([SIMULATION_STAMP, f"PLAN-{batch.plan_id[:8]}", f"PO_COUNT={len(batch.purchase_orders)}"])
             writer.writerow(
                 [
                     "po_number",
@@ -319,7 +333,7 @@ def generate_orders(
                     "arrival_date",
                 ]
             )
-            for po in orders:
+            for po in batch.purchase_orders:
                 for line in po.lines:
                     writer.writerow(
                         [
@@ -336,43 +350,29 @@ def generate_orders(
                         ]
                     )
 
-        now_iso = datetime.now(timezone.utc).isoformat()
-        for po in orders:
-            insert_order_record(
-                plan_id=po.plan_id,
-                po_number=po.po_number,
-                supplier_id=po.supplier_id,
-                total_inr=po.total_inr,
-                csv_path=po.csv_path,
-                pdf_path=po.pdf_path,
-                created_at=now_iso,
-                db_path=target_db,
-            )
     except Exception:
         shutil.rmtree(plan_out_dir, ignore_errors=True)
         raise
 
-    grand_total = round(sum(po.total_inr for po in orders), 2)
-    batch = GeneratedOrderBatch(
-        plan_id=plan.plan_id,
-        simulation_status=SIMULATION_STAMP,
-        output_dir=str(plan_out_dir),
-        combined_csv_path=str(combined_csv_path),
-        purchase_orders=orders,
-        grand_total_inr=grand_total,
-    )
 
-    write_service_audit_entry(
-        action="po_generated",
-        user=user,
-        plan_id=plan.plan_id,
-        details={
-            "po_count": len(orders),
-            "grand_total_inr": grand_total,
-            "output_dir": str(plan_out_dir),
-            "simulation_status": SIMULATION_STAMP,
-        },
-        log_path=audit_log_path,
-        db_path=target_db,
-    )
+def generate_orders(
+    plan: SupplyPlan,
+    out_dir: str | Path = DEFAULT_ORDERS_DIR,
+    *,
+    user: str = "system",
+    audit_log_path: str | Path = DEFAULT_AUDIT_LOG_PATH,
+    db_path: str | Path | None = None,
+) -> GeneratedOrderBatch:
+    """Generate simulated order files and metadata for an already approved plan."""
+    batch = prepare_orders(plan, out_dir)
+    render_order_artifacts(batch)
+    target_db = _resolve_orders_db(out_dir, db_path)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for po in batch.purchase_orders:
+        insert_order_record(plan_id=po.plan_id, po_number=po.po_number, supplier_id=po.supplier_id,
+            total_inr=po.total_inr, csv_path=po.csv_path, pdf_path=po.pdf_path, created_at=now_iso, db_path=target_db)
+    write_service_audit_entry(action="po_generated", user=user, plan_id=plan.plan_id,
+        details={"po_count": len(batch.purchase_orders), "grand_total_inr": batch.grand_total_inr,
+                 "output_dir": batch.output_dir, "simulation_status": SIMULATION_STAMP},
+        log_path=audit_log_path, db_path=target_db)
     return batch

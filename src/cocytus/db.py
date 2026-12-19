@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 
 if TYPE_CHECKING:
     from cocytus.coordinator.plan import SupplyPlan
+    from cocytus.orders import GeneratedOrderBatch
 
 DEFAULT_DB_PATH = Path("runtime") / "cocytus.db"
 
@@ -62,6 +63,14 @@ _SCHEMA_SQL = (
     CREATE INDEX IF NOT EXISTS idx_orders_plan ON orders(plan_id, po_number);
     """,
     """
+    CREATE TABLE IF NOT EXISTS monthly_budget_policy (
+        dataset_dir TEXT NOT NULL, month TEXT NOT NULL,
+        cap_cents INTEGER NOT NULL CHECK (cap_cents >= 0),
+        external_committed_cents INTEGER NOT NULL CHECK (external_committed_cents >= 0),
+        PRIMARY KEY (dataset_dir, month)
+    );
+    """,
+    """
     CREATE TABLE IF NOT EXISTS monthly_ledger (
         dataset_dir TEXT NOT NULL,
         month TEXT NOT NULL,
@@ -110,6 +119,19 @@ _SCHEMA_SQL = (
         UNIQUE (plan_id, product_id, supplier_id)
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS receipt_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_id TEXT NOT NULL, po_number TEXT NOT NULL, dataset_dir TEXT NOT NULL,
+        product_id TEXT NOT NULL, supplier_id TEXT NOT NULL,
+        ordered_qty INTEGER NOT NULL, received_qty INTEGER NOT NULL CHECK (received_qty > 0),
+        remaining_qty INTEGER NOT NULL CHECK (remaining_qty >= 0),
+        expected_arrival_date TEXT NOT NULL, actual_arrival_date TEXT NOT NULL,
+        expiry_date TEXT NOT NULL, on_time INTEGER NOT NULL, received_by TEXT NOT NULL,
+        received_at TEXT NOT NULL
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_receipt_dataset ON receipt_batches(dataset_dir, actual_arrival_date)",
 )
 
 
@@ -145,6 +167,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             """
         )
 
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incoming_dataset_arrival ON incoming_po_stock(dataset_dir, arrival_date, po_number)")
+
 
 @contextmanager
 def _connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
@@ -161,6 +185,28 @@ def _connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
         raise
     finally:
         conn.close()
+
+
+@contextmanager
+def _read_only(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+    path = resolve_db_path(db_path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Database not initialized: {path}")
+    conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def database_ready(db_path: str | Path | None = None) -> bool:
+    try:
+        with _read_only(db_path) as conn:
+            conn.execute("SELECT 1 FROM plans LIMIT 1").fetchone()
+        return True
+    except (OSError, sqlite3.Error):
+        return False
 
 
 def init_db(db_path: str | Path | None = None) -> Path:
@@ -214,7 +260,7 @@ def fetch_plan(
     """Load a SupplyPlan by plan_id (latest version unless version is specified)."""
     from cocytus.coordinator.plan import SupplyPlan
 
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         if version is not None:
             row = conn.execute(
                 "SELECT plan_json FROM plans WHERE plan_id = ? AND version = ?",
@@ -236,7 +282,7 @@ def fetch_all_plans(db_path: str | Path | None = None) -> list[SupplyPlan]:
 
     from cocytus.coordinator.plan import SupplyPlan
 
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         rows = conn.execute(
             "SELECT plan_json FROM plans ORDER BY created_at DESC, version DESC, plan_id DESC"
         ).fetchall()
@@ -427,7 +473,7 @@ def query_audit(
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Query audit rows ordered oldest-to-newest (or newest `limit` rows if limit is set)."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         if plan_id is not None and limit is not None and limit > 0:
             rows = conn.execute(
                 """
@@ -530,7 +576,7 @@ def query_orders(
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return all simulated PO records for a plan_id sorted by po_number."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         rows = conn.execute(
             """
             SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
@@ -549,7 +595,7 @@ def fetch_order_by_po(
     db_path: str | Path | None = None,
 ) -> dict[str, Any] | None:
     """Return a single simulated PO record for (plan_id, po_number) or None."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         row = conn.execute(
             """
             SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
@@ -574,7 +620,7 @@ def query_all_orders(
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return all simulated PO records across all plans sorted newest-first."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         rows = conn.execute(
             """
             SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
@@ -592,7 +638,7 @@ def get_monthly_committed(
 ) -> float:
     """Return total committed spend recorded in SQLite for (dataset_dir, month)."""
     norm_dir = str(Path(dataset_dir).resolve())
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         row = conn.execute(
             """
             SELECT COALESCE(SUM(spent_inr), 0.0) AS total_committed
@@ -604,96 +650,100 @@ def get_monthly_committed(
     return round(float(row["total_committed"] or 0.0), 2) if row else 0.0
 
 
-def record_plan_commitment(
-    *,
-    plan_id: str,
-    dataset_dir: str,
-    month: str,
-    allocated_inr: float,
-    spent_inr: float,
-    incoming_items: list[tuple[str, str, str, str, int, str]],
-    committed_at: str,
-    db_path: str | Path | None = None,
-) -> bool:
-    """Idempotently record committed budget and incoming PO stock for an approved plan.
+def get_monthly_policy(dataset_dir: str, month: str, db_path: str | Path | None = None) -> tuple[float, float] | None:
+    with _read_only(db_path) as conn:
+        policy = conn.execute("SELECT cap_cents, external_committed_cents FROM monthly_budget_policy WHERE dataset_dir = ? AND month = ?", (str(Path(dataset_dir).resolve()), month)).fetchone()
+    return (policy["cap_cents"] / 100, policy["external_committed_cents"] / 100) if policy else None
 
-    Returns True if newly recorded, False if already committed for this plan_id.
-    """
+
+def ensure_monthly_policy(dataset_dir: str, month: str, cap_inr: float, external_inr: float,
+                          db_path: str | Path | None = None) -> tuple[float, float]:
+    """Initialize a dataset's policy once, independently of scenario settings."""
     norm_dir = str(Path(dataset_dir).resolve())
     with _connect(db_path) as conn:
-        existing = conn.execute(
-            "SELECT 1 FROM committed_plans WHERE plan_id = ?",
-            (plan_id,),
-        ).fetchone()
-        if existing is not None:
-            return False
         conn.execute(
-            """
-            INSERT INTO committed_plans (plan_id, dataset_dir, month, spent_inr, committed_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (plan_id, norm_dir, month, float(spent_inr), committed_at),
+            """INSERT OR IGNORE INTO monthly_budget_policy
+               (dataset_dir, month, cap_cents, external_committed_cents) VALUES (?, ?, ?, ?)""",
+            (norm_dir, month, round(cap_inr * 100), round(external_inr * 100)),
         )
-        total_row = conn.execute(
-            "SELECT COALESCE(SUM(spent_inr), 0.0) AS s FROM committed_plans WHERE dataset_dir = ? AND month = ?",
+        row = conn.execute(
+            "SELECT cap_cents, external_committed_cents FROM monthly_budget_policy WHERE dataset_dir = ? AND month = ?",
             (norm_dir, month),
         ).fetchone()
-        total_committed = round(float(total_row["s"] or 0.0), 2) if total_row else float(spent_inr)
-        conn.execute(
-            """
-            INSERT INTO monthly_ledger (dataset_dir, month, allocated_budget_inr, committed_budget_inr, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(dataset_dir, month) DO UPDATE SET
-                allocated_budget_inr = excluded.allocated_budget_inr,
-                committed_budget_inr = excluded.committed_budget_inr,
-                updated_at = excluded.updated_at
-            """,
-            (norm_dir, month, float(allocated_inr), total_committed, committed_at),
-        )
-        if incoming_items:
-            normalized_items = [
-                (p_id, po_num, norm_dir, prod_id, sup_id, qty, arr_date)
-                for p_id, po_num, prod_id, sup_id, qty, arr_date in incoming_items
-            ]
-            conn.executemany(
-                """
-                INSERT OR IGNORE INTO incoming_po_stock
-                    (plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                normalized_items,
-            )
-    return True
+        return row["cap_cents"] / 100, row["external_committed_cents"] / 100
 
 
-def rollback_plan_commitment(
-    plan_id: str,
+def reserve_approved_plan(
+    plan: SupplyPlan,
+    batch: GeneratedOrderBatch,
+    *,
+    policy_cap_inr: float,
+    external_committed_inr: float,
     db_path: str | Path | None = None,
 ) -> None:
-    """Remove committed budget and incoming stock records for plan_id (on rollback)."""
+    """Commit status, budget, order index and outstanding stock under one SQLite write lock."""
+    norm_dir = str(Path(plan.dataset_dir).resolve())
+    month = plan.procurement_month
+    now = plan.approved_at.isoformat()
+    spend_cents = round(plan.budget_plan.total_spent_inr * 100)
     with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT dataset_dir, month FROM committed_plans WHERE plan_id = ?",
-            (plan_id,),
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute(
+            "SELECT version, status FROM plans WHERE plan_id = ? ORDER BY version DESC LIMIT 1",
+            (plan.plan_id,),
         ).fetchone()
-        conn.execute("DELETE FROM committed_plans WHERE plan_id = ?", (plan_id,))
-        conn.execute("DELETE FROM incoming_po_stock WHERE plan_id = ?", (plan_id,))
-        if row is not None:
-            norm_dir = str(row["dataset_dir"])
-            month = str(row["month"])
-            total_row = conn.execute(
-                "SELECT COALESCE(SUM(spent_inr), 0.0) AS s FROM committed_plans WHERE dataset_dir = ? AND month = ?",
-                (norm_dir, month),
-            ).fetchone()
-            total_committed = round(float(total_row["s"] or 0.0), 2) if total_row else 0.0
+        if current is None or current["version"] != plan.version or current["status"] not in ("pending_approval", "edited"):
+            raise ValueError("Plan is no longer eligible for approval")
+        conn.execute(
+            """INSERT OR IGNORE INTO monthly_budget_policy
+               (dataset_dir, month, cap_cents, external_committed_cents) VALUES (?, ?, ?, ?)""",
+            (norm_dir, month, round(policy_cap_inr * 100), round(external_committed_inr * 100)),
+        )
+        policy = conn.execute(
+            "SELECT * FROM monthly_budget_policy WHERE dataset_dir = ? AND month = ?", (norm_dir, month)
+        ).fetchone()
+        committed_cents = int(conn.execute(
+            """SELECT COALESCE(SUM(ROUND(spent_inr * 100)), 0)
+               FROM committed_plans WHERE dataset_dir = ? AND month = ?""",
+            (norm_dir, month),
+        ).fetchone()[0])
+        if committed_cents + int(policy["external_committed_cents"]) + spend_cents > int(policy["cap_cents"]):
+            raise ValueError("Plan spend exceeds remaining monthly budget policy")
+        conn.execute(
+            "INSERT INTO committed_plans (plan_id, dataset_dir, month, spent_inr, committed_at) VALUES (?, ?, ?, ?, ?)",
+            (plan.plan_id, norm_dir, month, spend_cents / 100, now),
+        )
+        conn.execute(
+            """INSERT INTO monthly_ledger VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(dataset_dir, month) DO UPDATE SET allocated_budget_inr=excluded.allocated_budget_inr,
+               committed_budget_inr=excluded.committed_budget_inr, updated_at=excluded.updated_at""",
+            (norm_dir, month, int(policy["cap_cents"]) / 100, (committed_cents + spend_cents) / 100, now),
+        )
+        for po in batch.purchase_orders:
             conn.execute(
-                """
-                UPDATE monthly_ledger
-                SET committed_budget_inr = ?
-                WHERE dataset_dir = ? AND month = ?
-                """,
-                (total_committed, norm_dir, month),
+                """INSERT INTO orders (plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (po.plan_id, po.po_number, po.supplier_id, po.total_inr, po.csv_path, po.pdf_path, now),
             )
+            conn.executemany(
+                """INSERT INTO incoming_po_stock
+                   (plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [(po.plan_id, po.po_number, norm_dir, line.product_id, po.supplier_id, line.qty,
+                  line.arrival_date.isoformat()) for line in po.lines],
+            )
+        conn.execute(
+            "UPDATE plans SET status = 'approved', plan_json = ? WHERE plan_id = ? AND version = ?",
+            (plan.model_dump_json(), plan.plan_id, plan.version),
+        )
+        conn.execute(
+            "INSERT INTO audit (ts, event, plan_id, actor, payload_json) VALUES (?, ?, ?, ?, ?)",
+            (now, "approve", plan.plan_id, plan.approved_by or "system",
+             json.dumps({"action": "approve", "plan_id": plan.plan_id, "user": plan.approved_by,
+                         "details": {"version": plan.version, "total_spent_inr": spend_cents / 100,
+                                     "procurement_month": month}})),
+        )
 
 
 def query_incoming_po_stock(
@@ -701,7 +751,7 @@ def query_incoming_po_stock(
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return recorded incoming PO stock items (scoped to dataset_dir when provided)."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         if dataset_dir is not None:
             norm_dir = str(Path(dataset_dir).resolve())
             rows = conn.execute(
@@ -725,139 +775,80 @@ def query_incoming_po_stock(
 
 
 def mark_incoming_delivery_received(
-    *,
-    plan_id: str,
-    product_id: str,
-    supplier_id: str,
-    received_qty: int,
-    actual_arrival_date: str,
-    received_by: str,
-    received_at: str,
+    *, plan_id: str, product_id: str, supplier_id: str, received_qty: int,
+    actual_arrival_date: str, expiry_date: str, received_by: str, received_at: str,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Atomically mark an incoming PO delivery as received and remove it from incoming_po_stock."""
-    resolved = resolve_db_path(db_path)
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(resolved), timeout=30.0, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    try:
-        _ensure_schema(conn)
+    """Append one receipt batch and reduce the outstanding quantity atomically."""
+    with _connect(db_path) as conn:
+        conn.commit()
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            """
-            SELECT plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date
-            FROM incoming_po_stock
-            WHERE plan_id = ? AND product_id = ? AND supplier_id = ?
-            """,
+            """SELECT * FROM incoming_po_stock
+               WHERE plan_id = ? AND product_id = ? AND supplier_id = ?""",
             (plan_id, product_id, supplier_id),
         ).fetchone()
         if row is None:
-            conn.execute("ROLLBACK")
-            raise FileNotFoundError(
-                f"Incoming delivery not found for plan='{plan_id}', product='{product_id}', supplier='{supplier_id}'"
-            )
-
-        ordered_qty = int(row["qty"])
-        expected_date = str(row["arrival_date"])
-        on_time = 1 if actual_arrival_date <= expected_date else 0
-        po_number = str(row["po_number"])
-        ds_dir = str(row["dataset_dir"])
-
-        conn.execute(
-            """
-            INSERT INTO received_deliveries (
-                plan_id, po_number, dataset_dir, product_id, supplier_id,
-                ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
-                on_time, received_by, received_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(plan_id, product_id, supplier_id) DO UPDATE SET
-                received_qty = excluded.received_qty,
-                actual_arrival_date = excluded.actual_arrival_date,
-                on_time = excluded.on_time,
-                received_by = excluded.received_by,
-                received_at = excluded.received_at
-            """,
-            (
-                plan_id,
-                po_number,
-                ds_dir,
-                product_id,
-                supplier_id,
-                ordered_qty,
-                int(received_qty),
-                expected_date,
-                actual_arrival_date,
-                on_time,
-                received_by,
-                received_at,
-            ),
-        )
-        conn.execute(
-            """
-            DELETE FROM incoming_po_stock
-            WHERE plan_id = ? AND product_id = ? AND supplier_id = ?
-            """,
+            raise FileNotFoundError("Incoming delivery not found or already fully received")
+        remaining = int(row["qty"])
+        if received_qty <= 0 or received_qty > remaining:
+            raise ValueError(f"Received quantity must be between 1 and remaining quantity {remaining}")
+        previous = conn.execute(
+            """SELECT COALESCE(SUM(received_qty), 0) FROM receipt_batches
+               WHERE plan_id = ? AND product_id = ? AND supplier_id = ?""",
             (plan_id, product_id, supplier_id),
-        )
-        conn.execute("COMMIT")
-        return {
-            "plan_id": plan_id,
-            "po_number": po_number,
-            "dataset_dir": ds_dir,
-            "product_id": product_id,
-            "supplier_id": supplier_id,
-            "ordered_qty": ordered_qty,
-            "received_qty": int(received_qty),
-            "expected_arrival_date": expected_date,
-            "actual_arrival_date": actual_arrival_date,
-            "on_time": bool(on_time),
-            "received_by": received_by,
+        ).fetchone()[0]
+        result = {
+            "plan_id": plan_id, "po_number": row["po_number"], "dataset_dir": row["dataset_dir"],
+            "product_id": product_id, "supplier_id": supplier_id,
+            "ordered_qty": remaining + int(previous), "received_qty": received_qty,
+            "remaining_qty": remaining - received_qty, "expected_arrival_date": row["arrival_date"],
+            "actual_arrival_date": actual_arrival_date, "expiry_date": expiry_date,
+            "on_time": actual_arrival_date <= row["arrival_date"], "received_by": received_by,
             "received_at": received_at,
         }
-    except Exception:
-        try:
-            conn.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
-        raise
-    finally:
-        conn.close()
+        fields = tuple(result)
+        inserted = conn.execute(
+            "INSERT INTO receipt_batches (" + ", ".join(fields) + ") VALUES (" +
+            ", ".join("?" for _ in fields) + ")",
+            tuple(result.values()),
+        )
+        result["receipt_id"] = inserted.lastrowid
+        if result["remaining_qty"]:
+            conn.execute(
+                "UPDATE incoming_po_stock SET qty = ? WHERE plan_id = ? AND product_id = ? AND supplier_id = ?",
+                (result["remaining_qty"], plan_id, product_id, supplier_id),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM incoming_po_stock WHERE plan_id = ? AND product_id = ? AND supplier_id = ?",
+                (plan_id, product_id, supplier_id),
+            )
+        return result
 
 
 def query_received_deliveries(
     dataset_dir: str | None = None,
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Return logged received deliveries sorted newest-first."""
-    with _connect(db_path) as conn:
-        if dataset_dir is not None:
-            norm_dir = str(Path(dataset_dir).resolve())
-            rows = conn.execute(
-                """
-                SELECT plan_id, po_number, dataset_dir, product_id, supplier_id,
-                       ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
-                       on_time, received_by, received_at
-                FROM received_deliveries
-                WHERE dataset_dir = ?
-                ORDER BY received_at DESC, po_number ASC
-                """,
-                (norm_dir,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT plan_id, po_number, dataset_dir, product_id, supplier_id,
-                       ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
-                       on_time, received_by, received_at
-                FROM received_deliveries
-                ORDER BY received_at DESC, po_number ASC
-                """
-            ).fetchall()
-    results: list[dict[str, Any]] = []
-    for row in rows:
-        item = dict(row)
+    """Return receipt events, including historical entries whose expiry was unknown."""
+    fields = """plan_id, po_number, dataset_dir, product_id, supplier_id,
+        ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
+        on_time, received_by, received_at"""
+    query = (
+        f"SELECT {fields}, id AS receipt_id, expiry_date, remaining_qty FROM receipt_batches "
+        f"UNION ALL SELECT {fields}, NULL AS receipt_id, NULL AS expiry_date, "
+        "NULL AS remaining_qty FROM received_deliveries"
+    )
+    params = ()
+    if dataset_dir is not None:
+        query = f"SELECT * FROM ({query}) WHERE dataset_dir = ?"
+        params = (str(Path(dataset_dir).resolve()),)
+    with _read_only(db_path) as conn:
+        rows = conn.execute(query + " ORDER BY received_at DESC, po_number ASC", params).fetchall()
+    results = [dict(row) for row in rows]
+    for item in results:
         item["on_time"] = bool(item["on_time"])
-        results.append(item)
     return results
 
 

@@ -1,0 +1,34 @@
+name: Incoming stock benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [phase-g/cocytus-performance]
+    paths:
+      - 'src/cocytus/db.py'
+      - 'scripts/benchmark_incoming.py'
+      - '.github/workflows/performance.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install locked environment
+        run: pip install -r requirements.lock && pip install --no-deps --no-build-isolation -e .
+      - uses: actions/checkout@v4
+        with:
+          ref: 9d1f12793a47ad98197cb67309462c61edccd1e6
+          path: baseline
+      - name: Measure baseline
+        run: |
+          pip install --no-deps --no-build-isolation -e baseline
+          python baseline/scripts/benchmark_incoming.py
+      - name: Measure candidate
+        run: |
+          pip install --no-deps --no-build-isolation -e .
+          python scripts/benchmark_incoming.py

@@ -6,6 +6,7 @@ import argparse
 import csv
 import math
 import mimetypes
+import os
 import re
 import shutil
 import threading
@@ -22,14 +23,16 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cocytus import __version__
 from cocytus.audit import DEFAULT_AUDIT_LOG_PATH
 from cocytus.coordinator.plan import SupplyPlan
 from cocytus.coordinator.store import DEFAULT_PLANS_DIR, list_plans, load_plan
 from cocytus.db import (
-    fetch_order_by_po,
+    database_ready,
     get_monthly_committed,
+    get_monthly_policy,
     init_db,
     query_all_orders,
     query_audit,
@@ -51,8 +54,8 @@ from cocytus.need.schemas import NeedOverrideInput
 from cocytus.orders import (
     DEFAULT_ORDERS_DIR,
     SIMULATION_STAMP,
-    OrderNotAllowedError,
-    generate_orders,
+    prepare_orders,
+    render_order_bytes,
 )
 from cocytus.presentation import (
     build_plan_presentation,
@@ -74,8 +77,49 @@ SIMULATION_NOTICE = "SIMULATED, nothing is sent to suppliers"
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _PRODUCT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _DEFAULT_RUNTIME_DATASETS_DIR = Path("runtime") / "datasets"
-_DEFAULT_FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+_DEFAULT_FRONTEND_DIR = Path(os.environ.get("COCYTUS_FRONTEND_DIR", str(Path(__file__).resolve().parents[2] / "frontend")))
 MAX_DATASET_PAYLOAD_BYTES = 512 * 1024
+
+
+class RequestSizeLimitMiddleware:
+    def __init__(self, app: ASGIApp, limit: int) -> None:
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        if scope["method"] not in {"POST", "PUT", "PATCH", "DELETE"}:
+            await self.app(scope, receive, send)
+            return
+        size = 0
+        parts: list[bytes] = []
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > self.limit:
+                response = JSONResponse(status_code=413, content={"detail": f"Request payload exceeds {self.limit} byte limit"})
+                await response(scope, receive, send)
+                return
+            if chunk:
+                parts.append(chunk)
+            if not message.get("more_body", False):
+                break
+        body = b"".join(parts)
+        delivered = False
+
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
 
 
 def _validate_id(value: str, label: str = "id") -> str:
@@ -178,8 +222,9 @@ class ReceiveDeliveryRequest(BaseModel):
     plan_id: str = Field(min_length=8, max_length=64)
     product_id: str = Field(min_length=1, max_length=32)
     supplier_id: str = Field(min_length=1, max_length=64)
-    received_qty: int = Field(ge=0)
+    received_qty: int = Field(gt=0)
     actual_arrival_date: date
+    expiry_date: date
     user: str = Field(min_length=1)
 
 
@@ -315,27 +360,11 @@ def create_app(
         )
         return JSONResponse(status_code=422, content={"detail": safe_errors})
 
+    app.add_middleware(RequestSizeLimitMiddleware, limit=MAX_DATASET_PAYLOAD_BYTES)
+
     @app.middleware("http")
     async def _security_headers(request: Request, call_next) -> Response:
-        if request.method in {"POST", "PUT", "PATCH"}:
-            content_len = request.headers.get("content-length")
-            if content_len and content_len.isdigit() and int(content_len) > MAX_DATASET_PAYLOAD_BYTES:
-                resp = JSONResponse(
-                    status_code=413,
-                    content={"detail": f"Request payload exceeds {MAX_DATASET_PAYLOAD_BYTES} byte limit"},
-                )
-            else:
-                raw_body = await request.body()
-                if len(raw_body) > MAX_DATASET_PAYLOAD_BYTES:
-                    resp = JSONResponse(
-                        status_code=413,
-                        content={"detail": f"Request payload exceeds {MAX_DATASET_PAYLOAD_BYTES} byte limit"},
-                    )
-                else:
-                    resp = await call_next(request)
-        else:
-            resp = await call_next(request)
-
+        resp = await call_next(request)
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["Content-Security-Policy"] = (
@@ -346,6 +375,8 @@ def create_app(
 
     @app.get("/api/health")
     def api_health() -> dict[str, Any]:
+        if not database_ready(_active_db()):
+            raise HTTPException(status_code=503, detail="Database not ready")
         return {
             "status": "ok",
             "version": __version__,
@@ -368,6 +399,9 @@ def create_app(
         csv_committed = mb.committed_budget_inr if mb else 0.0
         db_committed = get_monthly_committed(str(resolved), active_month, db_path=_active_db())
         allocated = mb.allocated_budget_inr if mb else ds.config.monthly_budget_inr
+        policy = get_monthly_policy(str(resolved), active_month, db_path=_active_db())
+        if policy:
+            allocated, csv_committed = policy
         committed = round(csv_committed + db_committed, 2)
         return {
             "dataset_dir": str(resolved),
@@ -396,6 +430,9 @@ def create_app(
         allocated = mb.allocated_budget_inr if mb else ds.config.monthly_budget_inr
         csv_committed = mb.committed_budget_inr if mb else 0.0
         db_committed = get_monthly_committed(str(resolved), active_month, db_path=_active_db())
+        policy = get_monthly_policy(str(resolved), active_month, db_path=_active_db())
+        if policy:
+            allocated, csv_committed = policy
         committed = round(csv_committed + db_committed, 2)
         summary["procurement_month"] = active_month
         summary["allocated_budget_inr"] = allocated
@@ -707,6 +744,7 @@ def create_app(
                 supplier_id=req.supplier_id.strip(),
                 received_qty=req.received_qty,
                 actual_arrival_date=req.actual_arrival_date,
+                expiry_date=req.expiry_date,
                 user=req.user,
                 audit_log_path=audit_path,
                 db_path=_active_db(),
@@ -813,24 +851,12 @@ def create_app(
             )
 
         existing = query_orders(clean_id, db_path=active_db)
-        files_present = bool(existing) and all(
-            Path(row["csv_path"]).is_file() and Path(row["pdf_path"]).is_file() for row in existing
-        )
-        if not files_present:
-            try:
-                batch = generate_orders(
-                    plan,
-                    out_dir=orders_root,
-                    user=plan.approved_by or "api",
-                    audit_log_path=audit_path,
-                    db_path=active_db,
-                )
-            except OrderNotAllowedError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            existing = query_orders(clean_id, db_path=active_db)
-            grand_total = batch.grand_total_inr
-        else:
-            grand_total = round(sum(float(row["total_inr"]) for row in existing), 2)
+        if not existing:
+            batch = prepare_orders(plan, orders_root)
+            existing = [{"po_number": po.po_number, "supplier_id": po.supplier_id,
+                         "total_inr": po.total_inr, "created_at": plan.approved_at.isoformat() if plan.approved_at else plan.created_at.isoformat()}
+                        for po in batch.purchase_orders]
+        grand_total = round(sum(float(row["total_inr"]) for row in existing), 2)
 
         return {
             "plan_id": clean_id,
@@ -855,7 +881,7 @@ def create_app(
         plan_id: str,
         po_number: str,
         fmt: Literal["csv", "pdf"],
-    ) -> FileResponse:
+    ) -> Response:
         clean_id = _validate_id(plan_id, "plan_id")
         clean_po = _validate_id(po_number, "po_number")
         active_db = _active_db()
@@ -871,23 +897,14 @@ def create_app(
                 detail=f"Orders require an 'approved' plan (current status='{plan.status}')",
             )
 
-        record = fetch_order_by_po(clean_id, clean_po, db_path=active_db)
-        if record is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"PO '{clean_po}' not found for plan '{clean_id}'",
-            )
-
-        raw_path = record["csv_path"] if fmt == "csv" else record["pdf_path"]
-        resolved_file = Path(raw_path).resolve()
-        if not _is_within(resolved_file, orders_root.resolve()) or not resolved_file.is_file():
-            raise HTTPException(status_code=404, detail="Order artifact file not found")
-
-        media_type = "text/csv; charset=utf-8" if fmt == "csv" else "application/pdf"
-        return FileResponse(
-            path=str(resolved_file),
-            media_type=media_type,
-            filename=f"{clean_po}.{fmt}",
+        batch = prepare_orders(plan, orders_root)
+        po = next((item for item in batch.purchase_orders if item.po_number == clean_po), None)
+        if po is None:
+            raise HTTPException(status_code=404, detail="Order not found")
+        return Response(
+            content=render_order_bytes(po, fmt),
+            media_type="text/csv" if fmt == "csv" else "application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{clean_po}.{fmt}"'},
         )
 
     _MIME_OVERRIDES = {
@@ -984,6 +1001,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--open", action="store_true", help="Open browser after startup.")
     args = parser.parse_args(argv)
 
+    if args.host not in {"127.0.0.1", "localhost", "::1"}:
+        parser.error("Cocytus is local-only; use a loopback host")
     url = f"http://{args.host}:{args.port}/"
     print(f"Serving Cocytus at {url} ({SIMULATION_NOTICE})")
     if args.open:
