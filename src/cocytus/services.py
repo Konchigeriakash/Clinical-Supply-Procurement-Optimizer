@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import warnings
 import threading
+import warnings
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal, Sequence
