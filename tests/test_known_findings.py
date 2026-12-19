@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from cocytus.budget import BudgetAgent
-from cocytus.budget import engine
+from cocytus import services
+from cocytus.budget import BudgetAgent, engine
 from cocytus.db import get_monthly_committed, init_db, query_incoming_po_stock
 from cocytus.llm import LLMResponse
 from cocytus.need import NeedAgent
@@ -20,7 +20,6 @@ from cocytus.services import (
     build_and_save_plan,
     mark_delivery_received,
 )
-from cocytus import services
 from cocytus.sourcing import SourcingAgent
 
 
