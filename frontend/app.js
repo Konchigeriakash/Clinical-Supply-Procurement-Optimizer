@@ -219,6 +219,8 @@ async function validateCurrentDataset() {
   showLoading(true, "Checking supply files and monthly budget…");
   try {
     const info = await apiJson("/api/dataset/validate?" + qs.toString());
+    const config = await apiJson("/api/config?" + qs.toString());
+    $("copilot-panel").hidden = !config.copilot_enabled;
     state.datasetDir = info.dataset_dir;
     state.datasetHash = info.dataset_hash;
     state.procurementMonth = info.procurement_month;
@@ -421,6 +423,27 @@ async function waitForSolve(jobId) {
     }
     showLoading(true, job.status === "queued" ? "Solve queued…" : "Calculating and verifying procurement plan…");
     await new Promise((resolve) => setTimeout(resolve, 750));
+  }
+}
+
+async function runCopilot() {
+  const status = $("copilot-result");
+  $("btn-copilot").disabled = true;
+  status.textContent = "Validating scenario…";
+  try {
+    const response = await apiJson("/api/copilot", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text: $("copilot-request").value, dataset_dir: state.datasetDir, user: $("setup-planner").value || "Coordinator"})});
+    const result = await waitForSolve(response.job_id);
+    const job = await apiJson("/api/jobs/" + response.job_id);
+    status.textContent = fmtInr(response.proposal.budget_inr) + " · " + response.proposal.procurement_month + " · " + (job.explanation || "Ready for review.");
+    setActivePlan(result.plan, result.presentation);
+    await refreshSavedPlansSelect();
+    // Keep the proposal and explanation visible until the coordinator opens decisions.
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    $("btn-copilot").disabled = false;
+    showLoading(false);
   }
 }
 
@@ -1200,6 +1223,7 @@ function wireEvents() {
   $("btn-toggle-adjust").addEventListener("click", openPreRunAdjustPanel);
   $("btn-find-needs").addEventListener("click", buildOrderPlan);
   $("btn-run-from-adjust").addEventListener("click", buildOrderPlan);
+  $("btn-copilot").addEventListener("click", runCopilot);
   $("btn-compare-scenarios").addEventListener("click", compareScenarios);
   $("btn-load-saved-plan").addEventListener("click", loadSavedPlanById);
 

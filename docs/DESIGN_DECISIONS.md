@@ -19,3 +19,7 @@ Alternatives describe design trade-offs. Only the documented [forecast](FORECAST
 ## Content-addressed scenarios
 
 Cache only verified pending plans. The key hashes source CSVs, normalized scenario configuration, code, committed budget, stock and inbound receipts. Approved, edited or rejected plans are never reused. Live LLM runs bypass the cache to avoid reusing generated text. SQLite stores the pointer atomically with the plan and job. Scenario comparison submits independent jobs and reads canonical outcomes.
+
+## Optional what-if copilot
+
+Use the existing SDK adapter and durable job/approval flow. See [comparison](COPILOT_DESIGN.md). The model receives no dataset text, and its tool arguments are validated against a strict schema allowing budget and month only. An audit entry captures input, output and validation. Explanations are attached to jobs, separate from canonical plans.
