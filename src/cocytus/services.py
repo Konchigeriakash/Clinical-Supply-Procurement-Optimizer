@@ -24,6 +24,7 @@ from cocytus.db import (
     get_monthly_committed,
     mark_incoming_delivery_received,
     query_incoming_po_stock,
+    query_received_deliveries,
     record_plan_commitment,
     resolve_db_path,
     rollback_plan_commitment,
@@ -31,7 +32,7 @@ from cocytus.db import (
 )
 from cocytus.llm import LLMClient
 from cocytus.loader import DEFAULT_DATA_DIR, compute_dataset_hash, load_dataset
-from cocytus.models import Dataset, InTransit, Priority
+from cocytus.models import Batch, Dataset, InTransit, Priority
 from cocytus.need import NeedAgent, NeedOverrideInput, NeedReport
 from cocytus.orders import DEFAULT_ORDERS_DIR, generate_orders
 from cocytus.risk import RiskReviewerAgent
@@ -146,34 +147,33 @@ def _load_dataset_with_runtime_records(
     csv_committed = mb.committed_budget_inr if mb else 0.0
     total_committed = round(csv_committed + db_committed, 2)
 
-    existing_po_keys = {
-        (t.po_number, t.product_id, t.supplier_id)
-        for t in ds.in_transit
-        if t.po_number
-    }
+    incoming = query_incoming_po_stock(dataset_dir=str(data_dir), db_path=db_path)
+    receipts = query_received_deliveries(dataset_dir=str(data_dir), db_path=db_path)
+    runtime_keys = {(str(row["po_number"]), str(row["product_id"]), str(row["supplier_id"])) for row in incoming + receipts}
+    transit = [t for t in ds.in_transit if (t.po_number, t.product_id, t.supplier_id) not in runtime_keys]
+    batches = list(ds.batches)
     product_ids = {p.product_id for p in ds.products}
     supplier_ids = {s.supplier_id for s in ds.suppliers}
-    extra_transit: list[InTransit] = []
-    for row in query_incoming_po_stock(dataset_dir=str(data_dir), db_path=db_path):
-        key = (str(row["po_number"]), str(row["product_id"]), str(row["supplier_id"]))
-        if key in existing_po_keys:
-            continue
+
+    for row in incoming:
         if row["product_id"] not in product_ids or row["supplier_id"] not in supplier_ids:
             continue
-        arrival_dt = date.fromisoformat(str(row["arrival_date"]))
-        if arrival_dt < ds.config.planning_date:
+        arrival = date.fromisoformat(str(row["arrival_date"]))
+        if arrival >= ds.config.planning_date:
+            transit.append(InTransit(product_id=str(row["product_id"]), supplier_id=str(row["supplier_id"]),
+                qty=int(row["qty"]), arrival_date=arrival, po_number=str(row["po_number"])))
+    for row in receipts:
+        if not row.get("expiry_date") or row["product_id"] not in product_ids:
             continue
-        extra_transit.append(
-            InTransit(
-                product_id=str(row["product_id"]),
-                supplier_id=str(row["supplier_id"]),
-                qty=int(row["qty"]),
-                arrival_date=arrival_dt,
-                po_number=str(row["po_number"]),
-            )
-        )
-    if extra_transit:
-        ds = ds.model_copy(update={"in_transit": list(ds.in_transit) + extra_transit})
+        arrival = date.fromisoformat(str(row["actual_arrival_date"]))
+        expiry = date.fromisoformat(str(row["expiry_date"]))
+        if arrival <= ds.config.planning_date:
+            batches.append(Batch(product_id=str(row["product_id"]), batch_id=f"receipt-{row['receipt_id']}",
+                qty=int(row["received_qty"]), expiry_date=expiry))
+        elif row["supplier_id"] in supplier_ids:
+            transit.append(InTransit(product_id=str(row["product_id"]), supplier_id=str(row["supplier_id"]),
+                qty=int(row["received_qty"]), arrival_date=arrival, po_number=str(row["po_number"])))
+    ds = ds.model_copy(update={"batches": batches, "in_transit": transit})
 
     return ds, total_committed
 
@@ -702,6 +702,7 @@ def mark_delivery_received(
     supplier_id: str,
     received_qty: int,
     actual_arrival_date: date,
+    expiry_date: date,
     user: str,
     audit_log_path: str | Path = DEFAULT_AUDIT_LOG_PATH,
     db_path: str | Path | None = None,
@@ -709,8 +710,10 @@ def mark_delivery_received(
     """Record an incoming PO shipment as received and log an audit entry."""
     if not user.strip():
         raise ValueError("User name is required to record delivery receipt.")
-    if received_qty < 0:
-        raise ValueError("received_qty must be non-negative.")
+    if received_qty <= 0:
+        raise ValueError("received_qty must be positive.")
+    if expiry_date < actual_arrival_date:
+        raise ValueError("Batch expiry cannot precede arrival.")
 
     now = datetime.now(timezone.utc)
     record = mark_incoming_delivery_received(
@@ -719,6 +722,7 @@ def mark_delivery_received(
         supplier_id=supplier_id,
         received_qty=int(received_qty),
         actual_arrival_date=actual_arrival_date.isoformat(),
+        expiry_date=expiry_date.isoformat(),
         received_by=user.strip(),
         received_at=now.isoformat(),
         db_path=db_path,

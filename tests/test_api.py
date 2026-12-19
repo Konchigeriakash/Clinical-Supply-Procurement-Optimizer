@@ -108,6 +108,7 @@ def test_api_run_override_approve_orders_and_receive(
             "supplier_id": first_item["supplier_id"],
             "received_qty": first_item["qty"],
             "actual_arrival_date": first_item["arrival_date"],
+            "expiry_date": "2028-01-01",
             "user": "Store Keeper",
         },
     )

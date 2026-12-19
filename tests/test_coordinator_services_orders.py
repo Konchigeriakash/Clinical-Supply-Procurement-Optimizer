@@ -260,11 +260,13 @@ def test_service_mark_delivery_received(copied_data_dir: Path, tmp_path: Path) -
         supplier_id=str(first["supplier_id"]),
         received_qty=int(first["qty"]),
         actual_arrival_date=expected_dt - timedelta(days=1),
+        expiry_date=expected_dt + timedelta(days=365),
         user="Receiving Clerk",
         audit_log_path=audit,
         db_path=db_path,
     )
     assert rec["on_time"] is True
+    assert rec["remaining_qty"] == 0
     assert len(query_received_deliveries(dataset_dir=str(copied_data_dir), db_path=db_path)) == 1
 
 

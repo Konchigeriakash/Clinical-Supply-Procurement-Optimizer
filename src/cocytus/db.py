@@ -110,6 +110,19 @@ _SCHEMA_SQL = (
         UNIQUE (plan_id, product_id, supplier_id)
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS receipt_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_id TEXT NOT NULL, po_number TEXT NOT NULL, dataset_dir TEXT NOT NULL,
+        product_id TEXT NOT NULL, supplier_id TEXT NOT NULL,
+        ordered_qty INTEGER NOT NULL, received_qty INTEGER NOT NULL CHECK (received_qty > 0),
+        remaining_qty INTEGER NOT NULL CHECK (remaining_qty >= 0),
+        expected_arrival_date TEXT NOT NULL, actual_arrival_date TEXT NOT NULL,
+        expiry_date TEXT NOT NULL, on_time INTEGER NOT NULL, received_by TEXT NOT NULL,
+        received_at TEXT NOT NULL
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_receipt_dataset ON receipt_batches(dataset_dir, actual_arrival_date)",
 )
 
 
@@ -725,139 +738,80 @@ def query_incoming_po_stock(
 
 
 def mark_incoming_delivery_received(
-    *,
-    plan_id: str,
-    product_id: str,
-    supplier_id: str,
-    received_qty: int,
-    actual_arrival_date: str,
-    received_by: str,
-    received_at: str,
+    *, plan_id: str, product_id: str, supplier_id: str, received_qty: int,
+    actual_arrival_date: str, expiry_date: str, received_by: str, received_at: str,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Atomically mark an incoming PO delivery as received and remove it from incoming_po_stock."""
-    resolved = resolve_db_path(db_path)
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(resolved), timeout=30.0, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    try:
-        _ensure_schema(conn)
+    """Append one receipt batch and reduce the outstanding quantity atomically."""
+    with _connect(db_path) as conn:
+        conn.commit()
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            """
-            SELECT plan_id, po_number, dataset_dir, product_id, supplier_id, qty, arrival_date
-            FROM incoming_po_stock
-            WHERE plan_id = ? AND product_id = ? AND supplier_id = ?
-            """,
+            """SELECT * FROM incoming_po_stock
+               WHERE plan_id = ? AND product_id = ? AND supplier_id = ?""",
             (plan_id, product_id, supplier_id),
         ).fetchone()
         if row is None:
-            conn.execute("ROLLBACK")
-            raise FileNotFoundError(
-                f"Incoming delivery not found for plan='{plan_id}', product='{product_id}', supplier='{supplier_id}'"
-            )
-
-        ordered_qty = int(row["qty"])
-        expected_date = str(row["arrival_date"])
-        on_time = 1 if actual_arrival_date <= expected_date else 0
-        po_number = str(row["po_number"])
-        ds_dir = str(row["dataset_dir"])
-
-        conn.execute(
-            """
-            INSERT INTO received_deliveries (
-                plan_id, po_number, dataset_dir, product_id, supplier_id,
-                ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
-                on_time, received_by, received_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(plan_id, product_id, supplier_id) DO UPDATE SET
-                received_qty = excluded.received_qty,
-                actual_arrival_date = excluded.actual_arrival_date,
-                on_time = excluded.on_time,
-                received_by = excluded.received_by,
-                received_at = excluded.received_at
-            """,
-            (
-                plan_id,
-                po_number,
-                ds_dir,
-                product_id,
-                supplier_id,
-                ordered_qty,
-                int(received_qty),
-                expected_date,
-                actual_arrival_date,
-                on_time,
-                received_by,
-                received_at,
-            ),
-        )
-        conn.execute(
-            """
-            DELETE FROM incoming_po_stock
-            WHERE plan_id = ? AND product_id = ? AND supplier_id = ?
-            """,
+            raise FileNotFoundError("Incoming delivery not found or already fully received")
+        remaining = int(row["qty"])
+        if received_qty <= 0 or received_qty > remaining:
+            raise ValueError(f"Received quantity must be between 1 and remaining quantity {remaining}")
+        previous = conn.execute(
+            """SELECT COALESCE(SUM(received_qty), 0) FROM receipt_batches
+               WHERE plan_id = ? AND product_id = ? AND supplier_id = ?""",
             (plan_id, product_id, supplier_id),
-        )
-        conn.execute("COMMIT")
-        return {
-            "plan_id": plan_id,
-            "po_number": po_number,
-            "dataset_dir": ds_dir,
-            "product_id": product_id,
-            "supplier_id": supplier_id,
-            "ordered_qty": ordered_qty,
-            "received_qty": int(received_qty),
-            "expected_arrival_date": expected_date,
-            "actual_arrival_date": actual_arrival_date,
-            "on_time": bool(on_time),
-            "received_by": received_by,
+        ).fetchone()[0]
+        result = {
+            "plan_id": plan_id, "po_number": row["po_number"], "dataset_dir": row["dataset_dir"],
+            "product_id": product_id, "supplier_id": supplier_id,
+            "ordered_qty": remaining + int(previous), "received_qty": received_qty,
+            "remaining_qty": remaining - received_qty, "expected_arrival_date": row["arrival_date"],
+            "actual_arrival_date": actual_arrival_date, "expiry_date": expiry_date,
+            "on_time": actual_arrival_date <= row["arrival_date"], "received_by": received_by,
             "received_at": received_at,
         }
-    except Exception:
-        try:
-            conn.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
-        raise
-    finally:
-        conn.close()
+        fields = tuple(result)
+        inserted = conn.execute(
+            "INSERT INTO receipt_batches (" + ", ".join(fields) + ") VALUES (" +
+            ", ".join("?" for _ in fields) + ")",
+            tuple(result.values()),
+        )
+        result["receipt_id"] = inserted.lastrowid
+        if result["remaining_qty"]:
+            conn.execute(
+                "UPDATE incoming_po_stock SET qty = ? WHERE plan_id = ? AND product_id = ? AND supplier_id = ?",
+                (result["remaining_qty"], plan_id, product_id, supplier_id),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM incoming_po_stock WHERE plan_id = ? AND product_id = ? AND supplier_id = ?",
+                (plan_id, product_id, supplier_id),
+            )
+        return result
 
 
 def query_received_deliveries(
     dataset_dir: str | None = None,
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Return logged received deliveries sorted newest-first."""
+    """Return receipt events, including historical entries whose expiry was unknown."""
+    fields = """plan_id, po_number, dataset_dir, product_id, supplier_id,
+        ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
+        on_time, received_by, received_at"""
+    query = (
+        f"SELECT {fields}, id AS receipt_id, expiry_date, remaining_qty FROM receipt_batches "
+        f"UNION ALL SELECT {fields}, NULL AS receipt_id, NULL AS expiry_date, "
+        "NULL AS remaining_qty FROM received_deliveries"
+    )
+    params = ()
+    if dataset_dir is not None:
+        query = f"SELECT * FROM ({query}) WHERE dataset_dir = ?"
+        params = (str(Path(dataset_dir).resolve()),)
     with _connect(db_path) as conn:
-        if dataset_dir is not None:
-            norm_dir = str(Path(dataset_dir).resolve())
-            rows = conn.execute(
-                """
-                SELECT plan_id, po_number, dataset_dir, product_id, supplier_id,
-                       ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
-                       on_time, received_by, received_at
-                FROM received_deliveries
-                WHERE dataset_dir = ?
-                ORDER BY received_at DESC, po_number ASC
-                """,
-                (norm_dir,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT plan_id, po_number, dataset_dir, product_id, supplier_id,
-                       ordered_qty, received_qty, expected_arrival_date, actual_arrival_date,
-                       on_time, received_by, received_at
-                FROM received_deliveries
-                ORDER BY received_at DESC, po_number ASC
-                """
-            ).fetchall()
-    results: list[dict[str, Any]] = []
-    for row in rows:
-        item = dict(row)
+        rows = conn.execute(query + " ORDER BY received_at DESC, po_number ASC", params).fetchall()
+    results = [dict(row) for row in rows]
+    for item in results:
         item["on_time"] = bool(item["on_time"])
-        results.append(item)
     return results
 
 
