@@ -7,7 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from cocytus.budget import BudgetAgent, engine
-from cocytus.db import get_monthly_committed, get_monthly_policy, init_db, query_incoming_po_stock, query_orders
+from cocytus.db import (
+    get_monthly_committed,
+    get_monthly_policy,
+    init_db,
+    query_incoming_po_stock,
+    query_orders,
+)
 from cocytus.llm import LLMResponse
 from cocytus.need import NeedAgent
 from cocytus.need.calculations import assess_product_need
