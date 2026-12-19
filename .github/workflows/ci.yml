@@ -46,7 +46,9 @@ jobs:
       - name: Verify optional ingestion imports
         if: matrix.python-version == '3.11'
         run: |
-          pip install -c requirements.lock -e '.[ingestion]'
+          pip install -c requirements.lock -r requirements-ingestion.lock
+          pip install --no-deps --no-build-isolation -e '.[ingestion]'
+          pip check
           python -c 'import openpyxl, pdfplumber'
           pip freeze --exclude-editable
 
