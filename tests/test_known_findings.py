@@ -63,23 +63,29 @@ def test_concurrent_plans_cannot_overcommit(copied_data_dir, tmp_path, monkeypat
     assert committed <= cap + 0.02
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Receipts disappear from incoming stock without adding on-hand batches")
 def test_received_delivery_enters_on_hand_stock(copied_data_dir, tmp_path):
     paths = _paths(tmp_path)
     init_db(paths["db_path"])
     plan = build_and_save_plan(data_dir=copied_data_dir, **paths)
     approve_plan(plan.plan_id, user="Reviewer", orders_dir=tmp_path / "orders", **paths)
     db_path = paths["db_path"]
-    row = query_incoming_po_stock(dataset_dir=str(copied_data_dir), db_path=db_path)[0]
+    row = next(r for r in query_incoming_po_stock(dataset_dir=str(copied_data_dir), db_path=db_path) if int(r["qty"]) > 1)
     pid = str(row["product_id"])
     before, _ = _load_dataset_with_runtime_records(copied_data_dir, db_path=db_path)
-    mark_delivery_received(
-        plan_id=plan.plan_id, product_id=pid, supplier_id=str(row["supplier_id"]),
-        received_qty=int(row["qty"]), actual_arrival_date=date.fromisoformat(str(row["arrival_date"])),
-        user="Receiver", audit_log_path=paths["audit_log_path"], db_path=db_path,
-    )
+    kwargs = dict(plan_id=plan.plan_id, product_id=pid, supplier_id=str(row["supplier_id"]),
+        actual_arrival_date=before.config.planning_date, expiry_date=date(2028, 1, 1),
+        user="Receiver", audit_log_path=paths["audit_log_path"], db_path=db_path)
+    partial = mark_delivery_received(received_qty=1, **kwargs)
+    assert partial["remaining_qty"] == int(row["qty"]) - 1
+    with pytest.raises(ValueError, match="remaining"):
+        mark_delivery_received(received_qty=int(row["qty"]), **kwargs)
+    middle, _ = _load_dataset_with_runtime_records(copied_data_dir, db_path=db_path)
+    assert sum(b.qty for b in middle.batches_for(pid)) == sum(b.qty for b in before.batches_for(pid)) + 1
+    final = mark_delivery_received(received_qty=int(row["qty"]) - 1, **kwargs)
+    assert final["remaining_qty"] == 0
     after, _ = _load_dataset_with_runtime_records(copied_data_dir, db_path=db_path)
     assert sum(b.qty for b in after.batches_for(pid)) == sum(b.qty for b in before.batches_for(pid)) + int(row["qty"])
+
 
 
 def test_incomplete_solver_is_not_optimal(canonical_dataset, tmp_path, monkeypatch):

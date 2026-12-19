@@ -178,8 +178,9 @@ class ReceiveDeliveryRequest(BaseModel):
     plan_id: str = Field(min_length=8, max_length=64)
     product_id: str = Field(min_length=1, max_length=32)
     supplier_id: str = Field(min_length=1, max_length=64)
-    received_qty: int = Field(ge=0)
+    received_qty: int = Field(gt=0)
     actual_arrival_date: date
+    expiry_date: date
     user: str = Field(min_length=1)
 
 
@@ -707,6 +708,7 @@ def create_app(
                 supplier_id=req.supplier_id.strip(),
                 received_qty=req.received_qty,
                 actual_arrival_date=req.actual_arrival_date,
+                expiry_date=req.expiry_date,
                 user=req.user,
                 audit_log_path=audit_path,
                 db_path=_active_db(),

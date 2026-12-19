@@ -347,7 +347,8 @@ function renderAdjustItemsTable() {
     const tdQty = el("td", "num");
     const qtyInput = el("input", "input-compact");
     qtyInput.type = "number";
-    qtyInput.min = "0";
+    qtyInput.min = "1";
+    qtyInput.max = String(item.qty);
     qtyInput.step = "1";
     qtyInput.value = String(ovr && ovr.net_need !== null && ovr.net_need !== undefined ? ovr.net_need : n.net_need);
     qtyInput.addEventListener("change", () => {
@@ -948,6 +949,11 @@ function renderIncomingDeliveries(incoming) {
     qtyInput.step = "1";
     qtyInput.value = String(item.qty);
     qtyInput.setAttribute("aria-label", "Quantity received");
+    const expiryInput = el("input");
+    expiryInput.type = "date";
+    expiryInput.setAttribute("aria-label", "Batch expiry date");
+    const expiryLabel = el("label", "", "Expiry date");
+    expiryLabel.appendChild(expiryInput);
     const confirmBtn = el("button", "btn btn-sm btn-primary", "Confirm");
     confirmBtn.type = "button";
     const cancelBtn = el("button", "btn btn-sm btn-secondary", "Cancel");
@@ -967,7 +973,15 @@ function renderIncomingDeliveries(incoming) {
         showError("Please enter your name before logging a delivery.");
         return;
       }
-      const receivedQty = Math.max(0, Math.floor(Number(qtyInput.value) || 0));
+      const receivedQty = Number(qtyInput.value);
+      if (!Number.isInteger(receivedQty) || receivedQty <= 0 || receivedQty > Number(item.qty)) {
+        showError("Enter a positive whole quantity within the outstanding balance.");
+        return;
+      }
+      if (!expiryInput.value || expiryInput.value < dateInput.value) {
+        showError("Enter the actual batch expiry date, on or after arrival.");
+        return;
+      }
       const actualDate = dateInput.value;
       if (!actualDate) {
         showError("Please choose the arrival date.");
@@ -985,6 +999,7 @@ function renderIncomingDeliveries(incoming) {
             supplier_id: item.supplier_id,
             received_qty: receivedQty,
             actual_arrival_date: actualDate,
+            expiry_date: expiryInput.value,
             user: userVal,
           }),
         });
@@ -998,6 +1013,7 @@ function renderIncomingDeliveries(incoming) {
 
     formBox.appendChild(dateInput);
     formBox.appendChild(qtyInput);
+    formBox.appendChild(expiryLabel);
     formBox.appendChild(confirmBtn);
     formBox.appendChild(cancelBtn);
     tdAction.appendChild(openBtn);
