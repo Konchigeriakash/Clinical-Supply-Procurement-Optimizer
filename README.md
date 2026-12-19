@@ -10,6 +10,12 @@ A Python application that helps a clinic plan medicine procurement under a limit
 
 This is a local-only procurement planning prototype, with no authentication system. Purchase orders are simulated and never sent to suppliers. It is intended for demonstration and development, with no public hosted deployment.
 
+## Local application preview
+
+![Cocytus local dashboard](docs/images/demo.jpg)
+
+Captured in the running Docker demo during [CI verification](https://github.com/Konchigeriakash/Cocytus/actions/runs/50464166305).
+
 ## Why this project matters
 
 A clinic must decide which supplies to buy, in what quantities, from which vendors, and when. Expiring stock, unreliable suppliers, pack sizes and a fixed budget make the problem more complex than selecting the cheapest quote.
@@ -156,5 +162,3 @@ docs/           System architecture and behavior
 
 The application creates local runtime databases, generated orders and audit logs on demand. The source repository contains the inputs, code, and documentation needed to reproduce the demonstration.
 
-
-**Local-only demo.** Cocytus has no authentication system and must be served on loopback. All purchase orders are simulated and never transmitted. Use an isolated local dataset and runtime volume.

@@ -74,13 +74,6 @@ jobs:
           curl -fsS http://127.0.0.1:8000/api/config
           curl -fsS -H 'Content-Type: application/json' -d '{"dataset_dir":"data","user":"CI fixture"}' http://127.0.0.1:8000/api/run > /tmp/cocytus-plan.json
           python -c 'import json; p=json.load(open("/tmp/cocytus-plan.json")); assert p'
-      - name: Capture portfolio demo
-        if: success() && github.ref_name == 'phase-h/cocytus-portfolio'
-        run: |
-          if [ ! -f docs/images/demo.jpg ]; then
-            google-chrome --headless --no-sandbox --disable-dev-shm-usage --window-size=1280,900 --virtual-time-budget=5000 --screenshot=/tmp/cocytus.png http://127.0.0.1:8000/
-            docker compose exec -T cocytus python -c 'import sys,io,base64; from PIL import Image; out=io.BytesIO(); Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGB").save(out,format="JPEG",quality=65); data=base64.b64encode(out.getvalue()).decode(); [print(f"COCYTUS_CAPTURE_{i//12000}:{data[i:i+12000]}") for i in range(0,len(data),12000)]' < /tmp/cocytus.png
-          fi
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100
