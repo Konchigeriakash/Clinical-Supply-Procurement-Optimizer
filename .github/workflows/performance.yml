@@ -20,5 +20,15 @@ jobs:
           cache: pip
       - name: Install locked environment
         run: pip install -r requirements.lock && pip install --no-deps --no-build-isolation -e .
-      - name: Measure incoming stock query
-        run: python scripts/benchmark_incoming.py
+      - uses: actions/checkout@v4
+        with:
+          ref: 9d1f12793a47ad98197cb67309462c61edccd1e6
+          path: baseline
+      - name: Measure baseline
+        run: |
+          pip install --no-deps --no-build-isolation -e baseline
+          python baseline/scripts/benchmark_incoming.py
+      - name: Measure candidate
+        run: |
+          pip install --no-deps --no-build-isolation -e .
+          python scripts/benchmark_incoming.py

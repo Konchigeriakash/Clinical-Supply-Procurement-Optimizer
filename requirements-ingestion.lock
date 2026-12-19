@@ -1,0 +1,9 @@
+# Optional ingestion dependencies observed in CI; install with -c requirements.lock.
+cffi==2.1.1
+cryptography==51.0.1
+et-xmlfile==2.0.0
+openpyxl==3.1.5
+pdfminer.six==20251107
+pdfplumber==0.11.8
+pycparser==3.12
+pypdfium2==5.15.2

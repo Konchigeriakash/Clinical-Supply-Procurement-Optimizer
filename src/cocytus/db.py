@@ -167,6 +167,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             """
         )
 
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incoming_dataset_arrival ON incoming_po_stock(dataset_dir, arrival_date, po_number)")
+
 
 @contextmanager
 def _connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
