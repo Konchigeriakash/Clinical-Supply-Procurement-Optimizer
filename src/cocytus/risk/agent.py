@@ -111,7 +111,7 @@ class RiskReviewerAgent:
                 break
 
             summary = payload.get("summary")
-            if isinstance(summary, str) and summary.strip():
+            if set(payload) == {"summary"} and isinstance(summary, str) and summary.strip():
                 sum_errors = check_risk_summary(
                     summary.strip(), base.flags, plan_ro, self.dataset
                 )

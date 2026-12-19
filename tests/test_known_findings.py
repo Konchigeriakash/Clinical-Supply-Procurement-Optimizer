@@ -97,7 +97,6 @@ def test_incomplete_solver_is_not_optimal(canonical_dataset, tmp_path, monkeypat
     assert calls == 1
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Need verifier accepts LLM-invented manual override")
 def test_llm_cannot_self_authorize_need_override(canonical_dataset, tmp_path):
     pid = canonical_dataset.product_ids()[0]
     baseline = assess_product_need(pid, canonical_dataset)

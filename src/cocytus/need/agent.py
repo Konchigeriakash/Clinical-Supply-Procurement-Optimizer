@@ -7,8 +7,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
-
 from cocytus.audit import (
     DEFAULT_AUDIT_LOG_PATH,
     write_audit_entries_batch,
@@ -134,21 +132,7 @@ class NeedAgent:
                     return candidate
                 err_list = num_errors or ["explanation must not be empty"]
             else:
-                try:
-                    candidate = NeedReport.model_validate(payload)
-                except ValidationError as exc:
-                    err_list = [str(exc)]
-                else:
-                    err_list = verify_need_report(
-                        candidate,
-                        self.dataset,
-                        days_in_month=self.days_in_month,
-                        override=override,
-                    )
-                    if not err_list:
-                        final = candidate.model_copy(update={"fallback_used": False})
-                        self._audit(final, retries_used=retries_used, fallback_used=False)
-                        return final
+                err_list = ["Response must contain only explanation text."]
 
             if attempt < self.max_retries:
                 retries_used += 1

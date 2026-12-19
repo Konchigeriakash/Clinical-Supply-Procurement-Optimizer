@@ -21,6 +21,7 @@ from cocytus.coordinator.verify import verify_plan
 from cocytus.db import (
     get_monthly_committed,
     get_monthly_policy,
+    init_db,
     mark_incoming_delivery_received,
     query_incoming_po_stock,
     query_received_deliveries,
@@ -130,6 +131,7 @@ def _load_dataset_with_runtime_records(
     db_path: str | Path | None = None,
 ) -> tuple[Dataset, float]:
     """Load CSV dataset, apply month/budget settings, and merge incoming approved PO stock."""
+    init_db(db_path)
     ds = load_dataset(data_dir)
     updates: dict[str, Any] = {}
     if procurement_month is not None and procurement_month.strip():

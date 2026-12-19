@@ -182,7 +182,7 @@ class Coordinator:
                 resp = self.llm_client.complete(system, messages, [])
                 payload = _extract_json(resp.text or "")
                 text = payload.get("executive_summary")
-                if isinstance(text, str) and text.strip():
+                if set(payload) == {"executive_summary"} and isinstance(text, str) and text.strip():
                     errs = check_executive_summary_numbers(text.strip(), plan, dataset)
                     if not errs:
                         return plan.model_copy(update={"executive_summary": text.strip()})

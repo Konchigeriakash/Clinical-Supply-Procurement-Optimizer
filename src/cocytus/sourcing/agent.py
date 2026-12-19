@@ -102,7 +102,7 @@ class SourcingAgent:
                 break
 
             summary = payload.get("summary_text")
-            if isinstance(summary, str) and summary.strip():
+            if set(payload) == {"summary_text"} and isinstance(summary, str) and summary.strip():
                 num_errors = check_sourcing_numbers(summary.strip(), base, self.dataset)
                 if not num_errors:
                     paraphrased = base.model_copy(

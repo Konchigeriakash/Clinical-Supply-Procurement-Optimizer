@@ -185,6 +185,19 @@ def _connect(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+@contextmanager
+def _read_only(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+    path = resolve_db_path(db_path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Database not initialized: {path}")
+    conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 def init_db(db_path: str | Path | None = None) -> Path:
     """Create database file and all required tables if they do not exist."""
     resolved = resolve_db_path(db_path)
@@ -236,7 +249,7 @@ def fetch_plan(
     """Load a SupplyPlan by plan_id (latest version unless version is specified)."""
     from cocytus.coordinator.plan import SupplyPlan
 
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         if version is not None:
             row = conn.execute(
                 "SELECT plan_json FROM plans WHERE plan_id = ? AND version = ?",
@@ -258,7 +271,7 @@ def fetch_all_plans(db_path: str | Path | None = None) -> list[SupplyPlan]:
 
     from cocytus.coordinator.plan import SupplyPlan
 
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         rows = conn.execute(
             "SELECT plan_json FROM plans ORDER BY created_at DESC, version DESC, plan_id DESC"
         ).fetchall()
@@ -449,7 +462,7 @@ def query_audit(
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Query audit rows ordered oldest-to-newest (or newest `limit` rows if limit is set)."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         if plan_id is not None and limit is not None and limit > 0:
             rows = conn.execute(
                 """
@@ -552,7 +565,7 @@ def query_orders(
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return all simulated PO records for a plan_id sorted by po_number."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         rows = conn.execute(
             """
             SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
@@ -571,7 +584,7 @@ def fetch_order_by_po(
     db_path: str | Path | None = None,
 ) -> dict[str, Any] | None:
     """Return a single simulated PO record for (plan_id, po_number) or None."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         row = conn.execute(
             """
             SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
@@ -596,7 +609,7 @@ def query_all_orders(
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return all simulated PO records across all plans sorted newest-first."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         rows = conn.execute(
             """
             SELECT id, plan_id, po_number, supplier_id, total_inr, csv_path, pdf_path, created_at
@@ -614,7 +627,7 @@ def get_monthly_committed(
 ) -> float:
     """Return total committed spend recorded in SQLite for (dataset_dir, month)."""
     norm_dir = str(Path(dataset_dir).resolve())
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         row = conn.execute(
             """
             SELECT COALESCE(SUM(spent_inr), 0.0) AS total_committed
@@ -627,7 +640,7 @@ def get_monthly_committed(
 
 
 def get_monthly_policy(dataset_dir: str, month: str, db_path: str | Path | None = None) -> tuple[float, float] | None:
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         policy = conn.execute("SELECT cap_cents, external_committed_cents FROM monthly_budget_policy WHERE dataset_dir = ? AND month = ?", (str(Path(dataset_dir).resolve()), month)).fetchone()
     return (policy["cap_cents"] / 100, policy["external_committed_cents"] / 100) if policy else None
 
@@ -710,7 +723,7 @@ def query_incoming_po_stock(
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return recorded incoming PO stock items (scoped to dataset_dir when provided)."""
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         if dataset_dir is not None:
             norm_dir = str(Path(dataset_dir).resolve())
             rows = conn.execute(
@@ -803,7 +816,7 @@ def query_received_deliveries(
     if dataset_dir is not None:
         query = f"SELECT * FROM ({query}) WHERE dataset_dir = ?"
         params = (str(Path(dataset_dir).resolve()),)
-    with _connect(db_path) as conn:
+    with _read_only(db_path) as conn:
         rows = conn.execute(query + " ORDER BY received_at DESC, po_number ASC", params).fetchall()
     results = [dict(row) for row in rows]
     for item in results:

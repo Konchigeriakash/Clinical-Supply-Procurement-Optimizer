@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import html
+import io
 import os
 import re
 import shutil
@@ -112,10 +113,10 @@ def _draw_simulated_banner(canv: canvas.Canvas, doc: SimpleDocTemplate) -> None:
     canv.restoreState()
 
 
-def _write_po_pdf(po: SimulatedPO, pdf_path: Path) -> None:
+def _write_po_pdf(po: SimulatedPO, pdf_path: Path | io.BytesIO) -> None:
     styles = getSampleStyleSheet()
     doc = SimpleDocTemplate(
-        str(pdf_path),
+        str(pdf_path) if isinstance(pdf_path, Path) else pdf_path,
         pagesize=letter,
         topMargin=0.75 * inch,
         bottomMargin=0.75 * inch,
@@ -180,48 +181,63 @@ def _write_po_pdf(po: SimulatedPO, pdf_path: Path) -> None:
 
 def _write_po_csv(po: SimulatedPO, csv_path: Path) -> None:
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
+        _write_po_csv_rows(po, handle)
+
+
+def _write_po_csv_rows(po: SimulatedPO, handle) -> None:
+    writer = csv.writer(handle)
+    writer.writerow(
+        [
+            SIMULATION_STAMP,
+            _csv_safe(po.po_number),
+            _csv_safe(po.supplier_id),
+            _csv_safe(po.plan_id),
+        ]
+    )
+    writer.writerow(
+        [
+            "po_number",
+            "simulation_status",
+            "plan_id",
+            "supplier_id",
+            "product_id",
+            "product_name",
+            "qty",
+            "unit_price_inr",
+            "additional_cost_inr",
+            "cost_inr",
+            "arrival_date",
+            "is_late_approved",
+        ]
+    )
+    for line in po.lines:
         writer.writerow(
             [
-                SIMULATION_STAMP,
                 _csv_safe(po.po_number),
-                _csv_safe(po.supplier_id),
+                SIMULATION_STAMP,
                 _csv_safe(po.plan_id),
+                _csv_safe(po.supplier_id),
+                _csv_safe(line.product_id),
+                _csv_safe(line.product_name),
+                line.qty,
+                f"{line.unit_price_inr:.2f}",
+                f"{line.additional_cost_inr:.2f}",
+                f"{line.cost_inr:.2f}",
+                line.arrival_date.isoformat(),
+                str(line.is_late_approved).upper(),
             ]
         )
-        writer.writerow(
-            [
-                "po_number",
-                "simulation_status",
-                "plan_id",
-                "supplier_id",
-                "product_id",
-                "product_name",
-                "qty",
-                "unit_price_inr",
-                "additional_cost_inr",
-                "cost_inr",
-                "arrival_date",
-                "is_late_approved",
-            ]
-        )
-        for line in po.lines:
-            writer.writerow(
-                [
-                    _csv_safe(po.po_number),
-                    SIMULATION_STAMP,
-                    _csv_safe(po.plan_id),
-                    _csv_safe(po.supplier_id),
-                    _csv_safe(line.product_id),
-                    _csv_safe(line.product_name),
-                    line.qty,
-                    f"{line.unit_price_inr:.2f}",
-                    f"{line.additional_cost_inr:.2f}",
-                    f"{line.cost_inr:.2f}",
-                    line.arrival_date.isoformat(),
-                    str(line.is_late_approved).upper(),
-                ]
-            )
+
+
+def render_order_bytes(po: SimulatedPO, fmt: Literal["csv", "pdf"]) -> bytes:
+    """Regenerate an order in memory, without filesystem or database changes."""
+    if fmt == "csv":
+        output = io.StringIO(newline="")
+        _write_po_csv_rows(po, output)
+        return output.getvalue().encode("utf-8")
+    output_pdf = io.BytesIO()
+    _write_po_pdf(po, output_pdf)
+    return output_pdf.getvalue()
 
 
 def _resolve_orders_db(
