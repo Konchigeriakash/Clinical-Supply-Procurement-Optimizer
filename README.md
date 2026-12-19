@@ -98,3 +98,6 @@ docs/           System architecture and behavior
 ```
 
 The application creates local runtime databases, generated orders and audit logs on demand. The source repository contains the inputs, code, and documentation needed to reproduce the demonstration.
+
+
+**Local-only demo.** Cocytus has no authentication system and must be served on loopback. All purchase orders are simulated and never transmitted. Use an isolated local dataset and runtime volume.
